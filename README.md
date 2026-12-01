@@ -51,3 +51,6 @@ If you want your mod's 3D items to be supported, you can easily add compatibilit
 
 ### Для разработчиков модов
 Если вы хотите, чтобы 3D-предметы из вашего мода поддерживались, вы можете легко добавить совместимость, не требуя этот мод в качестве зависимости.
+
+### Публикация в Reposilite
+Для `./gradlew publish` укажите имя токена в `reposiliteUsername`, а его секрет — в `reposilitePassword` в файле `~/.gradle/gradle.properties`. Для обычной сборки эти параметры не нужны.

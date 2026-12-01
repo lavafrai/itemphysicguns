@@ -1,3 +1,4 @@
+import org.gradle.api.credentials.PasswordCredentials
 import java.text.SimpleDateFormat
 import java.util.Date
 
@@ -185,10 +186,7 @@ afterEvaluate {
                 name = "reposilite"
                 url = uri("https://reposilite.artembay.ru/releases")
 
-                credentials {
-                    username = gradle.extra["reposilite.user"]?.toString() ?: error("reposilite.user is not defined")
-                    password = gradle.extra["reposilite.token"]?.toString() ?: error("reposilite.token is not defined")
-                }
+                credentials(PasswordCredentials::class)
 
                 authentication {
                     create<BasicAuthentication>("basic")
