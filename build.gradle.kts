@@ -1,11 +1,9 @@
-import org.gradle.api.credentials.PasswordCredentials
 import java.text.SimpleDateFormat
 import java.util.Date
 
 plugins {
     eclipse
     idea
-    id("maven-publish")
     id("net.minecraftforge.gradle") version "[6.0.16,6.2)"
     kotlin("jvm") version "1.9.22"
     kotlin("plugin.serialization") version "1.9.22"
@@ -25,11 +23,6 @@ repositories {
         content {
             includeGroup("curse.maven")
         }
-    }
-
-    maven {
-        name = "svocraftRepository"
-        url = uri("https://reposilite.artembay.ru/releases")
     }
 }
 
@@ -102,6 +95,7 @@ mixin {
 dependencies {
     "minecraft"("net.minecraftforge:forge:${project.property("minecraft_version")}-${project.property("forge_version")}")
     implementation("thedarkcolour:kotlinforforge:4.11.0")
+    testImplementation("junit:junit:4.13.2")
 
     annotationProcessor("org.spongepowered:mixin:0.8.5:processor")
 
@@ -112,12 +106,17 @@ dependencies {
     implementation(fg.deobf("curse.maven:vics-point-blank-961053:6012485"))
     implementation(fg.deobf("curse.maven:scorched-guns-802940:7232063"))
 
-    implementation(fg.deobf("curse.maven:timeless-and-classics-zero-1028108:7401617"))
+    // Compile and run against the minimum supported TaCZ release (1.1.6).
+    implementation(fg.deobf("curse.maven:timeless-and-classics-zero-1028108:6632240"))
 
     implementation(fg.deobf("curse.maven:superb-warfare-1218165:7292685"))
     implementation(fg.deobf("curse.maven:geckolib-388172:7025129"))
     implementation(fg.deobf("curse.maven:curios-309927:5680164"))
     implementation(fg.deobf("curse.maven:framework-549225:5911986"))
+}
+
+tasks.test {
+    workingDir = temporaryDir
 }
 
 tasks.withType<ProcessResources> {
@@ -153,45 +152,5 @@ tasks.withType<Jar> {
                 "Implementation-Vendor" to project.property("mod_authors"),
                 "Implementation-Timestamp" to SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ").format(Date())
         ))
-    }
-}
-
-
-afterEvaluate {
-    publishing {
-        publications {
-            create<MavenPublication>("minimalCurseLike") {
-                artifact(tasks.named<Jar>("jar")) {
-                    builtBy(tasks.named("reobfJar"))
-                }
-
-                groupId = project.group.toString()
-                artifactId = base.archivesName.get()
-                version = project.version.toString()
-
-                pom.withXml {
-                    val root = asNode()
-                    root.children().clear()
-
-                    root.appendNode("modelVersion", "4.0.0")
-                    root.appendNode("groupId", groupId)
-                    root.appendNode("artifactId", artifactId)
-                    root.appendNode("version", version)
-                }
-            }
-        }
-
-        repositories {
-            maven {
-                name = "reposilite"
-                url = uri("https://reposilite.artembay.ru/releases")
-
-                credentials(PasswordCredentials::class)
-
-                authentication {
-                    create<BasicAuthentication>("basic")
-                }
-            }
-        }
     }
 }

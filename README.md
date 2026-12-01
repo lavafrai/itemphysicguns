@@ -10,6 +10,8 @@ This client-side mod acts as a bridge between **ItemPhysic** (Full or Lite) and 
 - **Extensible**: Other mod developers can easily add support for their own items.
 
 ### Supported Mods
+For Minecraft 1.20.1 with Forge 47.x.
+
 This addon provides out-of-the-box support for the following mods, as well as any others whose developers have integrated compatibility using the provider system.
 
 - **Required (at least one):**
@@ -37,6 +39,8 @@ If you want your mod's 3D items to be supported, you can easily add compatibilit
 - **Расширяемость**: Разработчики других модов могут легко добавить поддержку для своих предметов.
 
 ### Поддерживаемые моды
+Для Minecraft 1.20.1 с Forge 47.x.
+
 Аддон обеспечивает встроенную поддержку для следующих модов, а также для любых других, чьи разработчики добавили совместимость через систему провайдеров.
 
 - **Обязательные (хотя бы один):**
@@ -51,6 +55,3 @@ If you want your mod's 3D items to be supported, you can easily add compatibilit
 
 ### Для разработчиков модов
 Если вы хотите, чтобы 3D-предметы из вашего мода поддерживались, вы можете легко добавить совместимость, не требуя этот мод в качестве зависимости.
-
-### Публикация в Reposilite
-Для `./gradlew publish` укажите имя токена в `reposiliteUsername`, а его секрет — в `reposilitePassword` в файле `~/.gradle/gradle.properties`. Для обычной сборки эти параметры не нужны.

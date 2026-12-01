@@ -6,12 +6,19 @@ import org.joml.Quaternionf
 import org.joml.Vector3f
 
 
-data class ItemTransform(
+class ItemTransform(
     val translation: Vector3f = Vector3f(0f, 0f, 0f),
     val rotation: Quaternionf = Quaternionf(),
     val scale: Vector3f = Vector3f(1f, 1f, 1f)
 ) {
+    private var appendedSteps: List<ItemTransform> = emptyList()
+
     fun applyTo(poseStack: PoseStack) {
+        applyStep(poseStack)
+        for (step in appendedSteps) step.applyStep(poseStack)
+    }
+
+    private fun applyStep(poseStack: PoseStack) {
         poseStack.translate(translation.x, translation.y, translation.z)
         poseStack.mulPose(rotation)
 
@@ -40,10 +47,34 @@ data class ItemTransform(
 
     fun scale(uniform: Float) = scale(uniform, uniform, uniform)
 
+    /** Applies [other] after this transform, in the same order as two calls to [applyTo]. */
     operator fun plusAssign(other: ItemTransform) {
-        translation.add(other.translation)
-        rotation.mul(other.rotation)
-        scale.mul(other.scale)
+        val firstStep = ItemTransform(Vector3f(other.translation), Quaternionf(other.rotation), Vector3f(other.scale))
+        appendedSteps = appendedSteps + firstStep + other.appendedSteps
+    }
+
+    fun copy(
+        translation: Vector3f = this.translation,
+        rotation: Quaternionf = this.rotation,
+        scale: Vector3f = this.scale
+    ) = ItemTransform(translation, rotation, scale).also { it.appendedSteps = appendedSteps }
+
+    operator fun component1() = translation
+    operator fun component2() = rotation
+    operator fun component3() = scale
+
+    override fun equals(other: Any?) = other is ItemTransform &&
+        translation == other.translation && rotation == other.rotation && scale == other.scale &&
+        appendedSteps == other.appendedSteps
+
+    override fun hashCode(): Int {
+        val stepHash = (translation.hashCode() * 31 + rotation.hashCode()) * 31 + scale.hashCode()
+        return if (appendedSteps.isEmpty()) stepHash else stepHash * 31 + appendedSteps.hashCode()
+    }
+
+    override fun toString(): String {
+        val step = "ItemTransform(translation=$translation, rotation=$rotation, scale=$scale)"
+        return if (appendedSteps.isEmpty()) step else "$step + $appendedSteps"
     }
 }
 
