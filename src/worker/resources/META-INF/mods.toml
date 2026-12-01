@@ -1,0 +1,8 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="All rights reserved"
+[[mods]]
+modId="itemposeworker"
+version="1.0"
+displayName="Item Pose Studio render worker"
+description="Private development renderer."

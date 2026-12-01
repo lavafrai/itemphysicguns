@@ -11,7 +11,14 @@ plugins {
     id("org.spongepowered.mixin") version "0.7.+"
 }
 
+val editorModDirectory = file(providers.gradleProperty("editorModDir").getOrElse("libs/editor"))
+
 repositories {
+    flatDir {
+        name = "localEditorMods"
+        dirs(editorModDirectory)
+        content { includeVersionByRegex("local[.]itemstudio", ".*", "[0-9]+-[0-9]+") }
+    }
     maven {
         name = "Kotlin for Forge"
         setUrl("https://thedarkcolour.github.io/KotlinForForge/")
@@ -55,6 +62,19 @@ java {
     withSourcesJar()
 }
 
+val editor by sourceSets.creating
+editor.java.srcDir("src/shared/java")
+val worker by sourceSets.creating {
+    java.srcDir("src/shared/java")
+    compileClasspath += sourceSets.main.get().output + sourceSets.main.get().compileClasspath
+    runtimeClasspath += sourceSets.main.get().runtimeClasspath
+}
+val editorTest by sourceSets.creating {
+    compileClasspath += editor.output
+    runtimeClasspath += editor.output
+}
+configurations[editorTest.implementationConfigurationName].extendsFrom(configurations[editor.implementationConfigurationName])
+
 minecraft {
     mappings(mapping_channel, mapping_version)
     copyIdeResources.set(true)
@@ -74,9 +94,19 @@ minecraft {
             }
         }
 
-        create("client") {
+        val gameClient = create("client") {
             property("forge.enabledGameTestNamespaces", mod_id)
             jvmArg("-Dgeckolib.disable_examples=true")
+        }
+
+        create("workerLaunch") {
+            parent(gameClient)
+            client(true)
+            main("ru.lavafrai.svogame.itemphysicguns.editor.WorkerLaunch")
+            workingDirectory(project.file("run/pose-worker"))
+            mods.create("itemposeworker").source(worker)
+            args("--mixin.config", "itemposeworker.mixins.json", "--width", "640", "--height", "480")
+            property("forge.logging.console.level", "info")
         }
 
         create("server") {
@@ -93,6 +123,13 @@ mixin {
 }
 
 dependencies {
+    add(editor.implementationConfigurationName, "com.google.code.gson:gson:2.10")
+    add(editorTest.implementationConfigurationName, "junit:junit:4.13.2")
+    providers.gradleProperty("editorMods").orNull?.split(",")?.map(String::trim)
+        ?.filter(String::isNotEmpty)?.forEach { add(worker.runtimeOnlyConfigurationName, fg.deobf(it)) }
+    fileTree(editorModDirectory) { include("*.jar") }.files.sortedBy { it.name }.forEach { jar ->
+        add(worker.runtimeOnlyConfigurationName, fg.deobf("local.itemstudio:${jar.nameWithoutExtension}:${jar.lastModified()}-${jar.length()}"))
+    }
     "minecraft"("net.minecraftforge:forge:${project.property("minecraft_version")}-${project.property("forge_version")}")
     implementation("thedarkcolour:kotlinforforge:4.11.0")
     testImplementation("junit:junit:4.13.2")
@@ -113,6 +150,52 @@ dependencies {
     implementation(fg.deobf("curse.maven:geckolib-388172:7025129"))
     implementation(fg.deobf("curse.maven:curios-309927:5680164"))
     implementation(fg.deobf("curse.maven:framework-549225:5911986"))
+}
+
+val editorMain = "ru.lavafrai.svogame.itemphysicguns.editor.Studio"
+val workerSpec = layout.buildDirectory.file("item-editor/worker.json")
+for (sourceSet in listOf(editor, worker, editorTest)) {
+    tasks.named<JavaCompile>(sourceSet.compileJavaTaskName) { options.encoding = "UTF-8" }
+}
+
+tasks.register<Test>("editorTest") {
+    group = "verification"
+    description = "Tests pose editing without starting Forge."
+    testClassesDirs = editorTest.output.classesDirs
+    classpath = editorTest.runtimeClasspath
+    useJUnit()
+}
+tasks.withType<JavaExec>().configureEach {
+    if (name == "runWorkerLaunch") {
+        dependsOn(editor.classesTaskName)
+        classpath(editor.output)
+        systemProperty("itemstudio.spec", workerSpec.get().asFile.absolutePath)
+        systemProperty("itemstudio.modDir", editorModDirectory.absolutePath)
+    }
+}
+for (taskName in listOf("runItemEditor", "itemEditorCli")) {
+    tasks.register<JavaExec>(taskName) {
+        group = "item editor"
+        dependsOn("runWorkerLaunch", editor.classesTaskName)
+        classpath = editor.runtimeClasspath
+        mainClass.set(editorMain)
+        if (taskName == "itemEditorCli") {
+            systemProperty("java.awt.headless", "true")
+            args("help")
+        }
+    }
+}
+
+tasks.register<Jar>("itemEditorJar") {
+    group = "item editor"
+    dependsOn("runWorkerLaunch", editor.classesTaskName)
+    archiveFileName.set("item-pose-editor.jar")
+    destinationDirectory.set(layout.buildDirectory.dir("item-editor"))
+    manifest.attributes("Main-Class" to editorMain)
+    from(editor.output)
+    from({ configurations[editor.runtimeClasspathConfigurationName].map { zipTree(it) } })
+    exclude("META-INF/*.SF", "META-INF/*.RSA", "META-INF/*.DSA", "module-info.class", "META-INF/versions/*/module-info.class")
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 }
 
 tasks.test {

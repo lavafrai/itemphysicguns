@@ -1,0 +1,16 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "ru.lavafrai.svogame.itemphysicguns.worker.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "client": [
+    "HiddenWindowMixin",
+    "HiddenMouseMixin",
+    "PreviewDropMixin",
+    "PreviewPoseMixin",
+    "PreviewTargetMixin",
+    "SilentWorkerMixin",
+    "SilentNarratorMixin"
+  ],
+  "injectors": { "defaultRequire": 1 }
+}
