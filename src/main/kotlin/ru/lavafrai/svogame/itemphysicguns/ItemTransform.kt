@@ -2,6 +2,7 @@ package ru.lavafrai.svogame.itemphysicguns
 
 import com.mojang.blaze3d.vertex.PoseStack
 import com.mojang.math.Axis
+import net.minecraft.world.entity.item.ItemEntity
 import org.joml.Quaternionf
 import org.joml.Vector3f
 
@@ -47,11 +48,16 @@ class ItemTransform(
 
     fun scale(uniform: Float) = scale(uniform, uniform, uniform)
 
+    /** Opt this drop into silhouette-based placement after choosing its rotation and scale. */
+    fun autoPlace(entity: ItemEntity): ItemTransform = AutoPlacement.resolve(entity, this)
+
     /** Applies [other] after this transform, in the same order as two calls to [applyTo]. */
     operator fun plusAssign(other: ItemTransform) {
         val firstStep = ItemTransform(Vector3f(other.translation), Quaternionf(other.rotation), Vector3f(other.scale))
         appendedSteps = appendedSteps + firstStep + other.appendedSteps
     }
+
+    internal fun followedBy(other: ItemTransform) = copy().apply { this += other }
 
     fun copy(
         translation: Vector3f = this.translation,

@@ -8,7 +8,6 @@
     "HiddenMouseMixin",
     "PreviewDropMixin",
     "PreviewPoseMixin",
-    "PreviewTargetMixin",
     "SilentWorkerMixin",
     "SilentNarratorMixin"
   ],

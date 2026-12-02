@@ -138,6 +138,13 @@ final class WorkerClient {
         req.addProperty("handle",input);
         return new Gson().fromJson(new String(request(req),StandardCharsets.UTF_8),Entry.class);
     }
+    Pose autoPlace(String handle, Pose pose) throws Exception {
+        var req = op("auto");
+        req.addProperty("handle", handle);
+        req.add("pose", Studio.JSON.toJsonTree(pose));
+        return Studio.JSON.fromJson(new String(request(req), StandardCharsets.UTF_8), Pose.class);
+    }
+
     byte[] render(String handle, Pose pose, int width, int height,
                   float yaw, float elevation, float zoom) throws Exception {
         return request(frameRequest("render",handle,pose,width,height,yaw,elevation,zoom));

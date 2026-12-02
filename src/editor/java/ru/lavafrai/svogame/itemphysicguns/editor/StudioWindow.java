@@ -22,6 +22,7 @@ final class StudioWindow {
     private final JLabel status = new JLabel("Загрузка реестра Forge…"), count = new JLabel(), title = new JLabel("Предметы");
     private final JButton save = new JButton("Сохранить"), reset = new JButton("Сбросить поправку");
     private final JCheckBox compare = new JCheckBox("Исходная поза");
+    private final JButton auto = new JButton("Авто");
     private final JCheckBox wholeItem = new JCheckBox("Для всего типа предмета");
     private final JSlider[] sliders = new JSlider[7];
     private final JLabel[] numbers = new JLabel[7];
@@ -37,7 +38,7 @@ final class StudioWindow {
     private BufferedImage image;
     private String notice = "Загружается каталог…";
     private float yaw=32, elevation=22, zoom=1;
-    private boolean syncing, busy;
+    private boolean syncing, busy, calculating;
     private long revision, selectionGeneration;
 
     static void open(WorkerClient worker, Path profiles) throws Exception {
@@ -95,7 +96,9 @@ final class StudioWindow {
             final int field=i;
             sliders[i].addChangeListener(e->edit(field));
         }
-        for(var button : List.of(wholeItem,compare,save,reset)) { button.setAlignmentX(Component.LEFT_ALIGNMENT); controls.add(button); }
+        auto.setToolTipText("Поставить предмет на землю и центрировать над осью вращения");
+        auto.addActionListener(e -> autoPlace());
+        for(var button : List.of(wholeItem,compare,auto,save,reset)) { button.setAlignmentX(Component.LEFT_ALIGNMENT); controls.add(button); }
         wholeItem.addActionListener(e->{sync(); invalidateFrame();});
         compare.addActionListener(e->invalidateFrame());
         reset.addActionListener(e->{
@@ -179,6 +182,35 @@ final class StudioWindow {
             numbers[i].setText(Float.toString(v)+(i>=3 && i<6?"°":""));
         }
         syncing=false; save.setEnabled(selected!=null && drafts.containsKey(profileKey())); reset.setEnabled(selected!=null);
+        auto.setEnabled(selected != null && !calculating);
+    }
+    private void autoPlace() {
+        if (selected == null || calculating) return;
+        long selection = selectionGeneration;
+        String key = profileKey(), handle = selected.handle();
+        Pose draft = current();
+        calculating = true;
+        auto.setEnabled(false);
+        status.setText("Вычисляется положение по силуэту…");
+        io.submit(() -> {
+            try {
+                var result = worker.autoPlace(handle, draft);
+                SwingUtilities.invokeLater(() -> {
+                    if (selection != selectionGeneration || !key.equals(profileKey()) || !draft.equals(current())) return;
+                    if (draft.equals(result)) {
+                        compare.setSelected(false);
+                        invalidateFrame();
+                        status.setText("Предмет уже выровнен");
+                    } else setDraft(result);
+                });
+            } catch (Exception ex) {
+                SwingUtilities.invokeLater(() -> {
+                    if (selection == selectionGeneration) status.setText(ex.getMessage());
+                });
+            } finally {
+                SwingUtilities.invokeLater(() -> { calculating = false; sync(); });
+            }
+        });
     }
     private void setDraft(Pose pose) {
         String key = profileKey();

@@ -14,6 +14,7 @@ public final class Studio {
           gui                                Open the standalone editor
           list [--filter TEXT]                List registry items and creative variants as JSON
           inspect HANDLE                     Show item ID, profile key and effective pose
+          auto HANDLE                        Calculate a grounded pose and print it without saving
           render HANDLE --out FILE.png       Render a grounded item with its actual mod renderer
           set HANDLE --z -0.02 [--yaw 90]    Update selected pose fields
           copy SOURCE_HANDLE TARGET_HANDLE   Copy a pose to another item
@@ -54,12 +55,13 @@ public final class Studio {
             case "gui","inspect","stop" -> {}
             case "copy" -> allowed.add("scope");
             case "list" -> allowed.add("filter");
+            case "auto" -> allowed.addAll(FIELDS);
             case "set" -> { allowed.addAll(FIELDS); allowed.add("scope"); }
             case "render" -> { allowed.addAll(FIELDS); allowed.addAll(List.of("out","width","height","camera-yaw","elevation","zoom")); }
             default -> throw new IllegalArgumentException("Unknown command "+op);
         }
         for (String key : opts.keySet()) if (!allowed.contains(key)) throw new IllegalArgumentException("Unexpected option --"+key);
-        int count = switch (op) { case "inspect","set","render" -> 1; case "copy" -> 2; default -> 0; };
+        int count = switch (op) { case "inspect","set","render","auto" -> 1; case "copy" -> 2; default -> 0; };
         if (positional.size()!=count) throw new IllegalArgumentException("Expected "+count+" item handles for "+op);
         if (op.equals("gui")) { StudioWindow.open(worker,profiles); return; }
         if (op.equals("stop")) { worker.request(WorkerClient.op("stop")); return; }
@@ -83,6 +85,7 @@ public final class Studio {
                 table -> withOptions(PoseTable.effective(table, key, entry.id()), opts));
             default -> withOptions(PoseTable.effective(PoseFile.read(profiles), key, entry.id()), opts);
         };
+        if (op.equals("auto")) pose = worker.autoPlace(entry.handle(), pose);
         if (op.equals("render")) {
             float zoom=Float.parseFloat(opts.getOrDefault("zoom","1"));
             float yaw=Float.parseFloat(opts.getOrDefault("camera-yaw","32"));

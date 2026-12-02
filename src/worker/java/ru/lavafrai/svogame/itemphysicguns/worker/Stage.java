@@ -19,22 +19,21 @@ import net.minecraftforge.client.model.data.ModelData;
 import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
+import ru.lavafrai.svogame.itemphysicguns.AutoPlacement;
+import ru.lavafrai.svogame.itemphysicguns.GroundProbe;
+import ru.lavafrai.svogame.itemphysicguns.ItemPhysicGuns;
+import ru.lavafrai.svogame.itemphysicguns.ItemTransform;
+import ru.lavafrai.svogame.itemphysicguns.pose.Pose;
 import ru.lavafrai.svogame.itemphysicguns.pose.PoseTable;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 
 public final class Stage {
-    private static TextureTarget activeTarget;
+    private ItemEntity entity;
     private TextureTarget target;
     private ByteBuffer readback;
 
-    public static TextureTarget currentTarget() {
-        return RenderSystem.isOnRenderThread() ? activeTarget : null;
-    }
-
-    byte[] render(Minecraft mc, ItemStack stack, JsonObject request, boolean preview) throws IOException {
-        int w = request.get("width").getAsInt(), h = request.get("height").getAsInt();
-        if (w < 64 || h < 64 || w > 2048 || h > 2048) throw new IllegalArgumentException("Expected 64–2048 pixels per side");
+    private ItemEntity prepare(Minecraft mc, ItemStack stack, Pose draft) {
         // The studio uses daylight for the block, item and vanilla shadow alike.
         mc.level.setDayTime(6000L);
         mc.level.setRainLevel(0);
@@ -42,17 +41,37 @@ public final class Stage {
         mc.level.updateSkyBrightness();
         int x = mc.player.getBlockX(), z = mc.player.getBlockZ();
         int y = mc.level.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z);
-        var entity = new ItemEntity(mc.level,x+.5,y,z+.5,stack.copy());
-        entity.setNoGravity(true);
-        entity.setDeltaMovement(Vec3.ZERO);
-        entity.tick();
-        ((PreviewDrop)entity).itemstudio$setPose(PoseTable.decode(request.getAsJsonObject("pose")));
+        if (entity == null || entity.level() != mc.level || !ItemStack.matches(entity.getItem(), stack)) {
+            entity = new ItemEntity(mc.level,x+.5,y,z+.5,stack.copy());
+            entity.setNoGravity(true);
+            entity.setDeltaMovement(Vec3.ZERO);
+            entity.tick();
+        }
+        ((PreviewDrop)entity).itemstudio$setPose(draft);
         entity.setPos(x+.5,y,z+.5);
         entity.setOnGround(true);
         entity.setXRot(0);
         entity.setYRot(0);
         // This detached entity does not receive the level tick that initializes interpolation.
         entity.setOldPosAndRot();
+        // Resolve an opted-in adapter before exporting even the first frame of a new selection.
+        ItemPhysicGuns.getInstance().getTransformationForItemOrNull(entity, entity.getAge());
+        AutoPlacement.finishPending();
+        return entity;
+    }
+
+    Pose autoPlace(Minecraft mc, ItemStack stack, Pose draft) {
+        var drop = prepare(mc, stack, draft);
+        var base = ItemPhysicGuns.getInstance().getTransformationForItemOrNull(drop, drop.getAge());
+        var delta = GroundProbe.measure(drop, base == null ? new ItemTransform() : base);
+        return new Pose(draft.x() + delta.x, draft.y() + delta.y, draft.z() + delta.z,
+            draft.pitch(), draft.yaw(), draft.roll(), draft.scale());
+    }
+
+    byte[] render(Minecraft mc, ItemStack stack, JsonObject request, boolean preview) throws IOException {
+        int w = request.get("width").getAsInt(), h = request.get("height").getAsInt();
+        if (w < 64 || h < 64 || w > 2048 || h > 2048) throw new IllegalArgumentException("Expected 64–2048 pixels per side");
+        var entity = prepare(mc, stack, PoseTable.decode(request.getAsJsonObject("pose")));
         if (target == null) {
             target = new TextureTarget(w, h, true, Minecraft.ON_OSX);
             // Forge reallocates a framebuffer the first time a mod requests a stencil.
@@ -65,8 +84,8 @@ public final class Stage {
         buffers.endBatch();
         RenderSystem.backupProjectionMatrix();
         modelView.pushPose();
+        var previousTarget = GroundProbe.swapTarget(target);
         try {
-            activeTarget = target;
             target.setClearColor(.13f,.17f,.21f,1);
             target.clear(Minecraft.ON_OSX);
             target.bindWrite(true);
@@ -99,7 +118,7 @@ public final class Stage {
             try (var pixels = Screenshot.takeScreenshot(target)) { return pixels.asByteArray(); }
         } finally {
             try { buffers.endBatch(); } finally {
-                activeTarget = null;
+                GroundProbe.swapTarget(previousTarget);
                 modelView.popPose();
                 RenderSystem.applyModelViewMatrix();
                 RenderSystem.restoreProjectionMatrix();

@@ -4,6 +4,8 @@ package ru.lavafrai.svogame.itemphysicguns
 
 import com.mojang.logging.LogUtils
 import net.minecraftforge.fml.ModList
+import net.minecraftforge.api.distmarker.Dist
+import net.minecraftforge.fml.loading.FMLEnvironment
 import net.minecraft.world.entity.item.ItemEntity
 import net.minecraftforge.fml.common.Mod
 import net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent
@@ -35,6 +37,7 @@ class ItemPhysicGuns {
     fun initializeMod() {
         instance = this
         MOD_BUS.addListener(this::commonSetup)
+        if (FMLEnvironment.dist == Dist.CLIENT) AutoPlacement.register(MOD_BUS)
 
         if (ModList.get().isLoaded("tacz")) ProviderHelper.registerTacz(providers)
         if (ModList.get().isLoaded("superbwarfare")) ProviderHelper.registerSuperbWarfare(providers)

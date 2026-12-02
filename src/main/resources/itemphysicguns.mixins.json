@@ -9,6 +9,7 @@
     "ItemPhysicLiteClientMixin"
   ],
   "client": [
+    "OffscreenTargetMixin",
     "ItemPhysicClientMixin"
   ],
   "server": [],

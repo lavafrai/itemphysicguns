@@ -15,6 +15,8 @@ import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.registries.ForgeRegistries;
 import net.minecraft.nbt.Tag;
+import ru.lavafrai.svogame.itemphysicguns.GroundProbe;
+import ru.lavafrai.svogame.itemphysicguns.pose.PoseTable;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
@@ -155,14 +157,34 @@ public final class RenderWorker {
         if (op.equals("list") || op.equals("refresh")) return catalog.toString().getBytes(StandardCharsets.UTF_8);
         if (op.equals("resolve")) return resolve(req.get("handle").getAsString()).toString().getBytes(StandardCharsets.UTF_8);
         boolean preview = op.equals("preview");
-        if (!op.equals("render") && !preview) throw new IOException("Unknown operation " + op);
+        if (!op.equals("render") && !op.equals("auto") && !preview) throw new IOException("Unknown operation " + op);
         String handle = req.get("handle").getAsString();
         if (!stacks.containsKey(handle)) resolve(handle);
+        if (op.equals("auto")) {
+            var pose = stage.autoPlace(mc, stacks.get(handle), PoseTable.decode(req.getAsJsonObject("pose")));
+            return new Gson().toJson(pose).getBytes(StandardCharsets.UTF_8);
+        }
         if (preview) {
             if (lastPreview == 0) mc.getWindow().setFramerateLimit(120);
             lastPreview = System.nanoTime();
         }
         return stage.render(mc,stacks.get(handle),req,preview);
+    }
+
+    private byte[] requestOnRenderThread(Minecraft mc, JsonObject request) throws Exception {
+        // A custom renderer may start loading its meshes on its first draw. Leave the render thread
+        // free to upload them before measuring again.
+        for (int attempt = 0; ; attempt++) {
+            try {
+                return mc.submit(() -> {
+                    try { return handle(mc, request); }
+                    catch (IOException e) { throw new UncheckedIOException(e); }
+                }).get(60, TimeUnit.SECONDS);
+            } catch (java.util.concurrent.ExecutionException ex) {
+                if (!(ex.getCause() instanceof GroundProbe.NoSilhouette) || attempt >= 4) throw ex;
+                Thread.sleep(100L << attempt);
+            }
+        }
     }
 
     private void serve(Minecraft mc) {
@@ -193,10 +215,7 @@ public final class RenderWorker {
                     byte[] data;
                     boolean ok;
                     try {
-                        data = mc.submit(() -> {
-                            try { return handle(mc,req); }
-                            catch (IOException e) { throw new UncheckedIOException(e); }
-                        }).get(60,TimeUnit.SECONDS);
+                        data = requestOnRenderThread(mc, req);
                         ok = true;
                     } catch (Exception e) {
                         LogUtils.getLogger().warn("Pose request failed", e);

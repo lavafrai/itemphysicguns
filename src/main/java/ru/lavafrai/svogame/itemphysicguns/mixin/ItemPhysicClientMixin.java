@@ -10,6 +10,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import ru.lavafrai.svogame.itemphysicguns.ItemPhysicGuns;
+import ru.lavafrai.svogame.itemphysicguns.GroundProbe;
 import ru.lavafrai.svogame.itemphysicguns.ItemTransform;
 import team.creative.itemphysic.client.ItemPhysicClient;
 
@@ -35,6 +36,7 @@ public class ItemPhysicClientMixin {
             RandomSource rand,
             CallbackInfoReturnable<Boolean> cir
     ) {
+        if (GroundProbe.applyProbePose(entity, pose)) return;
         int age = entity.getAge();
         ItemTransform transform = ItemPhysicGuns.getInstance().getTransformationForItemOrNull(
             entity,
