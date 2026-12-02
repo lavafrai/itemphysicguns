@@ -5,14 +5,10 @@
   "plugin": "ru.lavafrai.svogame.itemphysicguns.mixin.ItemPhysicGunsMixinPlugin",
   "compatibilityLevel": "JAVA_17",
   "refmap": "itemphysicguns.refmap.json",
-  "mixins": [
-    "ItemPhysicLiteClientMixin"
-  ],
   "client": [
     "OffscreenTargetMixin",
     "ItemPhysicClientMixin"
   ],
-  "server": [],
   "injectors": {
     "defaultRequire": 1
   }

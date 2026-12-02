@@ -129,10 +129,7 @@ dependencies {
     providers.gradleProperty("editorMods").orNull?.split(",")?.map(String::trim)
         ?.filter(String::isNotEmpty)?.forEach { add(worker.runtimeOnlyConfigurationName, fg.deobf(it)) }
     fileTree(editorModDirectory) { include("*.jar") }.files.sortedBy { it.name }.forEach { jar ->
-        add(
-            worker.runtimeOnlyConfigurationName,
-            fg.deobf("local.itemstudio:${jar.nameWithoutExtension}:${jar.lastModified()}-${jar.length()}")
-        )
+        add(worker.runtimeOnlyConfigurationName, fg.deobf("local.itemstudio:${jar.nameWithoutExtension}:${jar.lastModified()}-${jar.length()}"))
     }
     "minecraft"("net.minecraftforge:forge:${project.property("minecraft_version")}-${project.property("forge_version")}")
     implementation("thedarkcolour:kotlinforforge:4.11.0")
@@ -154,7 +151,6 @@ dependencies {
     implementation(fg.deobf("curse.maven:geckolib-388172:7025129"))
     implementation(fg.deobf("curse.maven:curios-309927:5680164"))
     implementation(fg.deobf("curse.maven:framework-549225:5911986"))
-    testImplementation(kotlin("test"))
 }
 
 val editorMain = "ru.lavafrai.svogame.itemphysicguns.editor.Studio"
@@ -199,13 +195,7 @@ tasks.register<Jar>("itemEditorJar") {
     manifest.attributes("Main-Class" to editorMain)
     from(editor.output)
     from({ configurations[editor.runtimeClasspathConfigurationName].map { zipTree(it) } })
-    exclude(
-        "META-INF/*.SF",
-        "META-INF/*.RSA",
-        "META-INF/*.DSA",
-        "module-info.class",
-        "META-INF/versions/*/module-info.class"
-    )
+    exclude("META-INF/*.SF", "META-INF/*.RSA", "META-INF/*.DSA", "module-info.class", "META-INF/versions/*/module-info.class")
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 }
 
@@ -215,18 +205,18 @@ tasks.test {
 
 tasks.withType<ProcessResources> {
     val replaceProperties = mapOf(
-        "minecraft_version" to project.property("minecraft_version"),
-        "minecraft_version_range" to project.property("minecraft_version_range"),
-        "forge_version" to project.property("forge_version"),
-        "forge_version_range" to project.property("forge_version_range"),
-        "loader_version_range" to project.property("loader_version_range"),
-        "mod_id" to mod_id,
-        "mod_name" to project.property("mod_name"),
-        "mod_license" to project.property("mod_license"),
-        "mod_version" to mod_version,
-        "mod_authors" to project.property("mod_authors"),
-        "mod_description" to project.property("mod_description"),
-        "MixinConfigs" to "itemphysicguns.mixins.json",
+            "minecraft_version" to project.property("minecraft_version"),
+            "minecraft_version_range" to project.property("minecraft_version_range"),
+            "forge_version" to project.property("forge_version"),
+            "forge_version_range" to project.property("forge_version_range"),
+            "loader_version_range" to project.property("loader_version_range"),
+            "mod_id" to mod_id,
+            "mod_name" to project.property("mod_name"),
+            "mod_license" to project.property("mod_license"),
+            "mod_version" to mod_version,
+            "mod_authors" to project.property("mod_authors"),
+            "mod_description" to project.property("mod_description"),
+            "MixinConfigs" to "itemphysicguns.mixins.json",
     )
     inputs.properties(replaceProperties)
 
@@ -237,8 +227,7 @@ tasks.withType<ProcessResources> {
 
 tasks.withType<Jar> {
     manifest {
-        attributes(
-            mapOf(
+        attributes(mapOf(
                 "Specification-Title" to mod_id,
                 "Specification-Vendor" to project.property("mod_authors"),
                 "Specification-Version" to "1",
@@ -246,7 +235,6 @@ tasks.withType<Jar> {
                 "Implementation-Version" to project.version,
                 "Implementation-Vendor" to project.property("mod_authors"),
                 "Implementation-Timestamp" to SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ").format(Date())
-            )
-        )
+        ))
     }
 }

@@ -20,7 +20,12 @@ import org.lwjgl.opengl.GL30;
 /** Measures the isolated drop in two orthographic views, including custom item renderers. */
 public final class GroundProbe {
     public static final class NoSilhouette extends IllegalStateException {
-        private NoSilhouette() { super("Не удалось измерить полный силуэт предмета"); }
+        final boolean hasCompleteView;
+
+        private NoSilhouette(boolean hasCompleteView) {
+            super("Не удалось измерить полный силуэт предмета");
+            this.hasCompleteView = hasCompleteView;
+        }
     }
 
     private static final int SIZE = 384;
@@ -34,6 +39,8 @@ public final class GroundProbe {
 
     private GroundProbe(ItemEntity source, ItemTransform base) {
         this.drop = source.copy();
+        // ItemPhysic passes the entity ID as the model-override seed.
+        drop.setId(source.getId());
         drop.setYRot(0);
         drop.setOnGround(true);
         drop.setOldPosAndRot();
@@ -100,11 +107,15 @@ public final class GroundProbe {
             RenderSystem.enableDepthTest();
             RenderSystem.setProjectionMatrix(new Matrix4f().setOrtho(0, SIZE, SIZE, 0, -3000, 3000),
                 VertexSorting.ORTHOGRAPHIC_Z);
+            boolean hasCompleteView = false;
             for (float half = 1; half <= 16; half *= 2) {
-                var front = silhouette(target, 0, half);
+                var front = silhouette(target, Axis.YP, 0, half);
                 if (localAxes == null) throw new IllegalStateException("ItemPhysic не применил позу предмета");
-                var side = silhouette(target, 90, half);
-                if (front == null || side == null) continue;
+                var side = silhouette(target, Axis.YP, 90, half);
+                if (front == null || side == null) {
+                    hasCompleteView |= front != null || side != null;
+                    continue;
+                }
                 float unit = 2 * half / SIZE;
                 float x = SIZE * .5f - front.center();
                 float z = SIZE * .5f - side.center();
@@ -112,7 +123,8 @@ public final class GroundProbe {
                 var delta = new Vector3f(offset(x), offset(y), offset(z)).mul(unit);
                 return localAxes.invert().transform(delta);
             }
-            throw new NoSilhouette();
+            // A horizontal sprite can disappear in both side views even after its texture has loaded.
+            throw new NoSilhouette(hasCompleteView || silhouette(target, Axis.XP, 90, 1) != null);
         } finally {
             try {
                 buffers.endBatch();
@@ -139,7 +151,7 @@ public final class GroundProbe {
     // A one-pixel difference is within rasterization precision. Keep repeated placement stable.
     private static float offset(float pixels) { return Math.abs(pixels) <= 1 ? 0 : pixels; }
 
-    private Bounds silhouette(TextureTarget target, float yaw, float half) {
+    private Bounds silhouette(TextureTarget target, Axis axis, float angle, float half) {
         var mc = Minecraft.getInstance();
         var buffers = mc.renderBuffers().bufferSource();
         target.clear(Minecraft.ON_OSX);
@@ -150,7 +162,7 @@ public final class GroundProbe {
         pose.translate(SIZE * .5, SIZE * .5, -512);
         float scale = SIZE / (2 * half);
         pose.scale(scale, -scale, scale);
-        pose.mulPose(Axis.YP.rotationDegrees(yaw));
+        pose.mulPose(axis.rotationDegrees(angle));
         inverseView.set(pose.last().pose()).invert();
         // The renderer draws just the model. The dispatcher would also draw its shadow.
         mc.getEntityRenderDispatcher().getRenderer(drop).render(drop, 0, 0, pose, buffers, LightTexture.FULL_BRIGHT);
