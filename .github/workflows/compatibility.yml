@@ -31,6 +31,7 @@ jobs:
       tests: ${{ steps.plan.outputs.tests }}
       profiles: ${{ steps.plan.outputs.profiles }}
       has_builds: ${{ steps.plan.outputs.has_builds }}
+      has_portable_builds: ${{ steps.plan.outputs.has_portable_builds }}
       has_tests: ${{ steps.plan.outputs.has_tests }}
       has_profiles: ${{ steps.plan.outputs.has_profiles }}
     steps:
@@ -54,10 +55,36 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
+  build_inputs:
+    name: Prepare compile libraries
+    needs: plan
+    if: needs.plan.outputs.has_portable_builds == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v5
+        continue-on-error: true
+        with:
+          path: compatibility-libraries/
+          key: ipg-compile-libraries-${{ hashFiles('ci/compat/portable.py') }}
+      - run: python ci/compat/compat.py build-libraries --out compatibility-libraries
+      - uses: actions/upload-artifact@v6
+        with:
+          name: compatibility-compile-libraries
+          path: compatibility-libraries/*.jar
+          if-no-files-found: error
+          overwrite: true
+
   build:
     name: Build ${{ matrix.target }}
-    needs: plan
-    if: needs.plan.outputs.has_builds == 'true'
+    needs: [plan, build_inputs]
+    if: "!cancelled() && needs.plan.result == 'success' && needs.plan.outputs.has_builds == 'true'"
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -80,12 +107,22 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           name: compatibility-plan
+      - uses: actions/download-artifact@v7
+        if: matrix.portable
+        with:
+          name: compatibility-compile-libraries
+          path: compatibility-libraries
       - env:
           TARGET: ${{ matrix.target }}
+          PORTABLE: ${{ matrix.portable }}
         run: |
           mkdir -p build-diagnostics
+          library_args=()
+          if [[ "$PORTABLE" == true ]]; then
+            library_args=(--libraries compatibility-libraries)
+          fi
           python -u ci/compat/compat.py build --plan compat-plan.json --target "$TARGET" \
-            --out compatibility-addon/itemphysicguns.jar 2>&1 | tee build-diagnostics/build.log
+            --out compatibility-addon/itemphysicguns.jar "${library_args[@]}" 2>&1 | tee build-diagnostics/build.log
       - uses: actions/upload-artifact@v6
         with:
           name: addon-${{ matrix.target }}

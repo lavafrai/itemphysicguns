@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import io
 import json
 import sys
@@ -13,7 +14,7 @@ from catalog import CONFIG, curseforge_files, make_plan, read_json, targets, wri
 from compat import build_matrix
 from compat import test_matrix as smoke_jobs
 from dependencies import DependencyError, inspect, range_matches, resolve
-from portable import download
+from portable import MAVEN_CENTRAL, MAVEN_MIRROR, compile_libraries, download
 from report import collect, render, status_for
 from runner import addon_content_hash, execute, install_profile, run, starter_weapon_arguments
 
@@ -55,6 +56,26 @@ class CompatibilityTest(unittest.TestCase):
                     self.assertIn(str(code), str(raised.exception))
                     self.assertEqual(fetch.call_count, count)
                     self.assertFalse(path.exists())
+
+    def test_share_compile_library_from_mirror_and_verify_it_without_downloading(self):
+        source = MAVEN_CENTRAL + "example/library.jar"
+        mirror = MAVEN_MIRROR + "example/library.jar"
+        payload = b"library"
+        expected = hashlib.sha256(payload).hexdigest()
+        with (tempfile.TemporaryDirectory() as directory,
+              patch("portable.ARTIFACTS", {"library.jar": (source, expected)})):
+            root = Path(directory)
+            jar = root / "library.jar"
+            responses = [HTTPError(mirror, 403, "Unavailable", {}, None), io.BytesIO(payload)]
+            with patch("portable.urlopen", side_effect=responses) as fetch, patch("builtins.print"):
+                self.assertEqual(compile_libraries(root), [jar])
+                self.assertEqual([call.args[0].full_url for call in fetch.call_args_list], [mirror, source])
+            with patch("portable.urlopen") as fetch:
+                self.assertEqual(compile_libraries(root, allow_download=False), [jar])
+                jar.write_bytes(b"corrupted")
+                with self.assertRaisesRegex(ValueError, "Missing or invalid compile library"):
+                    compile_libraries(root, allow_download=False)
+                fetch.assert_not_called()
 
     def test_manifest_resolution_adds_geckolib_and_accepts_embedded_modules(self):
         def artifact(mod, version, **metadata):

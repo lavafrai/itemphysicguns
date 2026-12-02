@@ -25,12 +25,18 @@ PORT = ROOT / "ports" / "portable"
 MOJANG_MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 PACKAGE = "ru.lavafrai.svogame.itemphysicguns.portable"
 MIXIN_CONFIG = "itemphysicguns.portable.mixins.json"
+MAVEN_CENTRAL = "https://repo.maven.apache.org/maven2/"
+MAVEN_MIRROR = "https://maven-central.storage-download.googleapis.com/maven2/"
 ARTIFACTS = {
-    "asm.jar": "https://repo.maven.apache.org/maven2/org/ow2/asm/asm/9.9.1/asm-9.9.1.jar",
-    "asm-tree.jar": "https://repo.maven.apache.org/maven2/org/ow2/asm/asm-tree/9.9.1/asm-tree-9.9.1.jar",
+    "asm.jar": (MAVEN_CENTRAL + "org/ow2/asm/asm/9.9.1/asm-9.9.1.jar",
+                "6f3828a215c920059a5efa2fb55c233d6c54ec5cadca99ce1b1bdd10077c7ddd"),
+    "asm-tree.jar": (MAVEN_CENTRAL + "org/ow2/asm/asm-tree/9.9.1/asm-tree-9.9.1.jar",
+                     "0f3555096b720b820bbacab0b515589bee0200bee099bda14c561738ae837ba1"),
     "mixin.jar": ("https://maven.fabricmc.net/net/fabricmc/sponge-mixin/"
-                  "0.17.5+mixin.0.8.7/sponge-mixin-0.17.5+mixin.0.8.7.jar"),
-    "joml.jar": "https://repo.maven.apache.org/maven2/org/joml/joml/1.10.8/joml-1.10.8.jar",
+                  "0.17.5+mixin.0.8.7/sponge-mixin-0.17.5+mixin.0.8.7.jar",
+                  "03f0065023bfc3045d71bfb99872451d9ad5a0800a5a0dac34ab8c7d5c134f5d"),
+    "joml.jar": (MAVEN_CENTRAL + "org/joml/joml/1.10.8/joml-1.10.8.jar",
+                 "bf19510145178df82cd3bd37edd514c13f411531ec5545299fd3abcbc98fe7c2"),
 }
 PRIMITIVES = {"void": "V", "boolean": "Z", "byte": "B", "char": "C", "short": "S",
               "int": "I", "float": "F", "long": "J", "double": "D"}
@@ -68,31 +74,56 @@ def retry_after(error):
     return max(0, (retry_at - datetime.now(timezone.utc)).total_seconds())
 
 
-def download(url, destination, sha1=None):
-    if not destination.exists():
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        with TemporaryDirectory(dir=destination.parent) as directory:
-            path = Path(directory) / "download"
-            for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
-                try:
-                    with urlopen(Request(url, headers=HEADERS), timeout=90) as reply, path.open("wb") as file:
-                        shutil.copyfileobj(reply, file)
-                    break
-                except (OSError, IncompleteRead) as error:
-                    retryable = (not isinstance(error, HTTPError)
-                                 or error.code in {404, 408, 429} or 500 <= error.code < 600)
-                    if not retryable or attempt == DOWNLOAD_ATTEMPTS:
-                        raise OSError(f"Download failed for {url}: {error}") from error
-                    delay = max(4 * 2 ** (attempt - 1) + uniform(0, 3), retry_after(error))
-                    print(f"{url}: {error}. Retrying in {delay:.1f}s "
-                          f"(attempt {attempt + 1}/{DOWNLOAD_ATTEMPTS}).", flush=True)
-                    time.sleep(delay)
-            if sha1:
-                with path.open("rb") as file:
-                    if hashlib.file_digest(file, "sha1").hexdigest() != sha1:
-                        raise ValueError(f"Checksum mismatch: {url}")
-            path.replace(destination)
+def digest_matches(path, algorithm, expected):
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, algorithm).hexdigest() == expected
+
+
+def download(url, destination, sha1=None, *, sha256=None):
+    if destination.exists() and (not sha256 or digest_matches(destination, "sha256", sha256)):
+        return destination
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=destination.parent) as directory:
+        path = Path(directory) / "download"
+        for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
+            try:
+                with urlopen(Request(url, headers=HEADERS), timeout=90) as reply, path.open("wb") as file:
+                    shutil.copyfileobj(reply, file)
+                break
+            except (OSError, IncompleteRead) as error:
+                retryable = (not isinstance(error, HTTPError)
+                             or error.code in {404, 408, 429} or 500 <= error.code < 600)
+                if not retryable or attempt == DOWNLOAD_ATTEMPTS:
+                    raise OSError(f"Download failed for {url}: {error}") from error
+                delay = max(4 * 2 ** (attempt - 1) + uniform(0, 3), retry_after(error))
+                print(f"{url}: {error}. Retrying in {delay:.1f}s "
+                      f"(attempt {attempt + 1}/{DOWNLOAD_ATTEMPTS}).", flush=True)
+                time.sleep(delay)
+        if ((sha1 and not digest_matches(path, "sha1", sha1))
+                or (sha256 and not digest_matches(path, "sha256", sha256))):
+            raise ValueError(f"Checksum mismatch: {url}")
+        path.replace(destination)
     return destination
+
+
+def compile_libraries(directory, *, allow_download=True):
+    jars = []
+    for name, (source, checksum) in ARTIFACTS.items():
+        jar = directory / name
+        if not allow_download:
+            if not jar.is_file() or not digest_matches(jar, "sha256", checksum):
+                raise ValueError(f"Missing or invalid compile library in shared artifact: {jar}")
+        else:
+            mirror = source.replace(MAVEN_CENTRAL, MAVEN_MIRROR, 1)
+            try:
+                download(mirror, jar, sha256=checksum)
+            except OSError:
+                if mirror == source:
+                    raise
+                print(f"Maven mirror unavailable for {name}. Trying {source}.", flush=True)
+                download(source, jar, sha256=checksum)
+        jars.append(jar)
+    return jars
 
 
 def game_metadata(version, cache):
@@ -303,11 +334,12 @@ side = "BOTH"
 """
 
 
-def build_port(target, destination, *, cache=None, javac=None):
+def build_port(target, destination, *, cache=None, javac=None, libraries=None):
     cache = cache or ROOT / "build" / "compat-review" / "mappings"
     javac = javac or shutil.which("javac")
     if not javac:
         raise ValueError("A JDK with javac is required to build the portable ports")
+    jars = compile_libraries(libraries if libraries is not None else cache, allow_download=libraries is None)
     javap = str(Path(javac).with_name("javap.exe" if Path(javac).suffix == ".exe" else "javap"))
     symbols = bindings(target["minecraft"], target["loader"], cache, javap)
     mixins = {
@@ -318,7 +350,6 @@ def build_port(target, destination, *, cache=None, javac=None):
     }
     if "extract" in symbols:
         mixins["ExtractDrop"] = symbols["DropRenderer"]
-    jars = [download(url, cache / name) for name, url in ARTIFACTS.items()]
     project = dict(line.split("=", 1) for line in (ROOT / "gradle.properties").read_text().splitlines()
                    if line.startswith(("mod_version=", "mod_license=")))
     with TemporaryDirectory() as work:

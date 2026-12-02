@@ -19,6 +19,7 @@ ROOT = CONFIG.parents[2]
 def build_matrix(plan, only):
     return {"include": [{"target": target["id"], "java": target["java"],
                          "loader_version": target["build"]["loader_version"],
+                         "portable": bool(target["build"].get("portable")),
                          "gradle_version": target["build"].get("gradle_version", "")}
                         for target in plan["targets"] if target["build"]
                         and (not only or target["id"] == only)]}
@@ -39,14 +40,14 @@ def test_matrix(plan, only, chunk_size):
     return {"include": include}
 
 
-def build(plan, target_id, destination, gradle=None):
+def build(plan, target_id, destination, gradle=None, libraries=None):
     target = next(item for item in plan["targets"] if item["id"] == target_id)
     recipe = target["build"]
     if not recipe:
         raise ValueError(f"No build recipe for {target_id}")
     if recipe.get("portable"):
         from portable import build_port
-        build_port(target, destination)
+        build_port(target, destination, libraries=libraries)
         return
     workdir = ROOT / recipe.get("directory", ".")
     if gradle or recipe.get("gradle_version"):
@@ -80,6 +81,9 @@ def cli():
     compile_cmd.add_argument("--target", required=True)
     compile_cmd.add_argument("--out", type=Path, required=True)
     compile_cmd.add_argument("--gradle", help="Path to the Gradle executable")
+    compile_cmd.add_argument("--libraries", type=Path, help="Pre-fetched libraries for a portable build.")
+    libraries = commands.add_parser("build-libraries")
+    libraries.add_argument("--out", type=Path, required=True)
     prepare = commands.add_parser("prepare")
     prepare.add_argument("--plan", type=Path, required=True)
     prepare.add_argument("--target", required=True)
@@ -124,13 +128,20 @@ def cli():
               f"{len(files)} published files, {len(data['cases'])} planned tests")
         if output_file := os.environ.get("GITHUB_OUTPUT"):
             with open(output_file, "a", encoding="utf-8") as output:
+                needs_libraries = any(entry["portable"] for entry in build_jobs["include"])
+                print(f"has_portable_builds={str(needs_libraries).lower()}", file=output)
                 for key, matrix in (("builds", build_jobs), ("tests", smoke_jobs), ("profiles", profile_jobs)):
                     print(f"{key}={json.dumps(matrix)}", file=output)
                     print(f"has_{key}={str(bool(matrix['include'])).lower()}", file=output)
         return
+    if arguments.command == "build-libraries":
+        from portable import compile_libraries
+        jars = compile_libraries(arguments.out)
+        print(f"Verified {len(jars)} compile libraries in {arguments.out}")
+        return
     data = read_json(arguments.plan)
     if arguments.command == "build":
-        build(data, arguments.target, arguments.out, arguments.gradle)
+        build(data, arguments.target, arguments.out, arguments.gradle, arguments.libraries)
     elif arguments.command == "prepare":
         from runner import java_executable, prepare_profile
         target = next(item for item in data["targets"] if item["id"] == arguments.target)
