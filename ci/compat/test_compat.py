@@ -6,12 +6,14 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError
 from zipfile import ZipFile
 
 from catalog import CONFIG, curseforge_files, make_plan, read_json, targets, write_json
 from compat import build_matrix
 from compat import test_matrix as smoke_jobs
 from dependencies import DependencyError, inspect, range_matches, resolve
+from portable import download
 from report import collect, render, status_for
 from runner import addon_content_hash, execute, install_profile, run, starter_weapon_arguments
 
@@ -22,6 +24,38 @@ def release(identifier, mod, channel="release", requires=()):
 
 
 class CompatibilityTest(unittest.TestCase):
+    def test_portable_download_waits_and_recovers_from_429_and_404(self):
+        url = "https://example.test/library.jar"
+        responses = [HTTPError(url, 429, "Too Many Requests", {"Retry-After": "15"}, None),
+                     HTTPError(url, 404, "Not Found", {}, None), io.BytesIO(b"downloaded")]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "library.jar"
+            with (patch("portable.urlopen", side_effect=responses) as fetch,
+                  patch("portable.time.sleep") as wait,
+                  patch("portable.uniform", return_value=0.5),
+                  patch("builtins.print") as log):
+                self.assertEqual(download(url, path), path)
+            self.assertEqual(fetch.call_count, 3)
+            self.assertEqual([call.args[0] for call in wait.call_args_list], [15, 8.5])
+            self.assertEqual(path.read_bytes(), b"downloaded")
+            self.assertIn(url, log.call_args.args[0])
+
+    def test_portable_download_stops_and_names_the_url_after_permanent_failure(self):
+        url = "https://example.test/library.jar"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "library.jar"
+            for code, count in [(404, 5), (403, 1)]:
+                with (self.subTest(code=code),
+                      patch("portable.urlopen", side_effect=HTTPError(url, code, "Unavailable", {}, None)) as fetch,
+                      patch("portable.time.sleep"),
+                      patch("builtins.print")):
+                    with self.assertRaises(OSError) as raised:
+                        download(url, path)
+                    self.assertIn(url, str(raised.exception))
+                    self.assertIn(str(code), str(raised.exception))
+                    self.assertEqual(fetch.call_count, count)
+                    self.assertFalse(path.exists())
+
     def test_manifest_resolution_adds_geckolib_and_accepts_embedded_modules(self):
         def artifact(mod, version, **metadata):
             jar = io.BytesIO()

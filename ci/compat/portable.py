@@ -6,9 +6,15 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from http.client import IncompleteRead
 from pathlib import Path
+from random import uniform
 from tempfile import TemporaryDirectory
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
@@ -30,6 +36,7 @@ PRIMITIVES = {"void": "V", "boolean": "Z", "byte": "B", "char": "C", "short": "S
               "int": "I", "float": "F", "long": "J", "double": "D"}
 CLASS_DESCRIPTOR = re.compile(r"L([^;]+);")
 METHOD = re.compile(r"(?:\d+:\d+:)?(\S+) (\S+)\(([^)]*)\)(?::.*)?$")
+DOWNLOAD_ATTEMPTS = 5
 
 
 @dataclass(frozen=True)
@@ -45,19 +52,41 @@ def specifications():
             if line.strip() and not line.startswith("#")]
 
 
+def retry_after(error):
+    value = error.headers.get("Retry-After") if isinstance(error, HTTPError) and error.headers else None
+    if not value:
+        return 0
+    value = value.strip()
+    if value.isascii() and value.isdigit():
+        return int(value)
+    try:
+        retry_at = parsedate_to_datetime(value)
+    except (ValueError, TypeError, OverflowError):
+        return 0
+    if retry_at.tzinfo is None:
+        retry_at = retry_at.replace(tzinfo=timezone.utc)
+    return max(0, (retry_at - datetime.now(timezone.utc)).total_seconds())
+
+
 def download(url, destination, sha1=None):
     if not destination.exists():
         destination.parent.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=destination.parent) as directory:
             path = Path(directory) / "download"
-            for attempt in range(3):
+            for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
                 try:
                     with urlopen(Request(url, headers=HEADERS), timeout=90) as reply, path.open("wb") as file:
                         shutil.copyfileobj(reply, file)
                     break
-                except OSError:
-                    if attempt == 2:
-                        raise
+                except (OSError, IncompleteRead) as error:
+                    retryable = (not isinstance(error, HTTPError)
+                                 or error.code in {404, 408, 429} or 500 <= error.code < 600)
+                    if not retryable or attempt == DOWNLOAD_ATTEMPTS:
+                        raise OSError(f"Download failed for {url}: {error}") from error
+                    delay = max(4 * 2 ** (attempt - 1) + uniform(0, 3), retry_after(error))
+                    print(f"{url}: {error}. Retrying in {delay:.1f}s "
+                          f"(attempt {attempt + 1}/{DOWNLOAD_ATTEMPTS}).", flush=True)
+                    time.sleep(delay)
             if sha1:
                 with path.open("rb") as file:
                     if hashlib.file_digest(file, "sha1").hexdigest() != sha1:
