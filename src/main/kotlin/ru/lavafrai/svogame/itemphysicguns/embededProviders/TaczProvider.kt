@@ -3,10 +3,10 @@ package ru.lavafrai.svogame.itemphysicguns.embededProviders
 import com.tacz.guns.api.item.IAmmo
 import com.tacz.guns.api.item.IAttachment
 import com.tacz.guns.api.item.IGun
+import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.resources.ResourceLocation
 import net.minecraft.world.entity.item.ItemEntity
 import net.minecraft.world.item.ItemStack
-import net.minecraftforge.registries.ForgeRegistries
 import ru.lavafrai.svogame.itemphysicguns.ItemTransform
 import ru.lavafrai.svogame.itemphysicguns.ItemTransformationProvider
 
@@ -22,7 +22,7 @@ class TaczProvider : ItemTransformationProvider {
 
     private fun isRpgRocket(stack: ItemStack): Boolean {
         val item = stack.item
-        return item is IAmmo && stack.tag != null && ForgeRegistries.ITEMS.getKey(item) == ammo &&
+        return item is IAmmo && stack.tag != null && BuiltInRegistries.ITEM.getKey(item) == ammo &&
             item.getAmmoId(stack) == rpgRocket
     }
 
@@ -35,7 +35,7 @@ class TaczProvider : ItemTransformationProvider {
         val stack = entity.item
         val pose = when (val item = stack.item) {
             is IGun -> {
-                val isM870 = stack.tag != null && ForgeRegistries.ITEMS.getKey(item) == gun && item.getGunId(stack) == m870
+                val isM870 = stack.tag != null && BuiltInRegistries.ITEM.getKey(item) == gun && item.getGunId(stack) == m870
                 if (isM870) m870Pose.copy() else gunPose.copy()
             }
             is IAttachment -> {

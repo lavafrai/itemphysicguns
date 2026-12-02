@@ -5,3 +5,7 @@
 /.idea/
 /local.properties
 /libs/
+/*.jar.log
+__pycache__/
+/ports/*/.gradle/
+/ports/*/build/

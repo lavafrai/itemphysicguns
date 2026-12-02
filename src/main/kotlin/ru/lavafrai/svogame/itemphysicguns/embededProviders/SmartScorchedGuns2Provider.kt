@@ -1,8 +1,8 @@
 package ru.lavafrai.svogame.itemphysicguns.embededProviders
 
+import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.resources.ResourceLocation
 import net.minecraft.world.entity.item.ItemEntity
-import net.minecraftforge.registries.ForgeRegistries
 import ru.lavafrai.svogame.itemphysicguns.ItemTransform
 import ru.lavafrai.svogame.itemphysicguns.ItemTransformationProvider
 
@@ -20,13 +20,13 @@ class SmartScorchedGuns2Provider : ItemTransformationProvider {
     )
 
     override fun canApplyTransform(entity: ItemEntity): Boolean {
-        val id = ForgeRegistries.ITEMS.getKey(entity.item.item) ?: return false
+        val id = BuiltInRegistries.ITEM.getKey(entity.item.item)
         return id.namespace == "scguns" && (id == gunShelf || id in poses || entity.has3dItemModel())
     }
 
     override fun getTransform(entity: ItemEntity, partialTicks: Float): ItemTransform {
-        val id = ForgeRegistries.ITEMS.getKey(entity.item.item)
-        if (id?.namespace != "scguns") return ItemTransform()
+        val id = BuiltInRegistries.ITEM.getKey(entity.item.item)
+        if (id.namespace != "scguns") return ItemTransform()
         if (id == gunShelf) return shelfPose.copy()
         val pose = poses[id]
         if (entity.has3dItemModel()) return pose?.followedBy(modelPose) ?: modelPose.copy()

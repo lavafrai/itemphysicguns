@@ -1,8 +1,8 @@
 package ru.lavafrai.svogame.itemphysicguns.embededProviders
 
 import com.vicmatskiv.pointblank.item.GunItem
+import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.world.entity.item.ItemEntity
-import net.minecraftforge.registries.ForgeRegistries
 import ru.lavafrai.svogame.itemphysicguns.ItemTransform
 import ru.lavafrai.svogame.itemphysicguns.ItemTransformationProvider
 
@@ -17,8 +17,8 @@ class VicsPointBlankProvider : ItemTransformationProvider {
     )
 
     override fun canApplyTransform(entity: ItemEntity) =
-        entity.item.item is GunItem || ForgeRegistries.ITEMS.getKey(entity.item.item) in poses
+        entity.item.item is GunItem || BuiltInRegistries.ITEM.getKey(entity.item.item) in poses
 
     override fun getTransform(entity: ItemEntity, partialTicks: Float) =
-        (poses[ForgeRegistries.ITEMS.getKey(entity.item.item)] ?: gunPose).copy().autoPlace(entity)
+        (poses[BuiltInRegistries.ITEM.getKey(entity.item.item)] ?: gunPose).copy().autoPlace(entity)
 }

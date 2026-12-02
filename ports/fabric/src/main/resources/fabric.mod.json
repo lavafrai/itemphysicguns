@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "itemphysicguns",
+  "version": "${version}",
+  "name": "ItemPhysic Guns",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["ru.lavafrai.svogame.itemphysicguns.platform.FabricEntrypoint"]
+  },
+  "mixins": ["itemphysicguns.mixins.json"],
+  "depends": {
+    "minecraft": "1.20.1",
+    "java": ">=17",
+    "fabricloader": ">=0.16.0",
+    "fabric-api": "*",
+    "fabric-language-kotlin": ">=1.13.3"
+  }
+}

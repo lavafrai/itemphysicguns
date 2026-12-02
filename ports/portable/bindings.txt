@@ -1,0 +1,82 @@
+c Game net.minecraft.client.Minecraft
+c Title net.minecraft.client.gui.screens.TitleScreen
+c Onboarding net.minecraft.client.gui.screens.AccessibilityOnboardingScreen ?
+c Drop net.minecraft.world.entity.item.ItemEntity
+c DropRenderer net.minecraft.client.renderer.entity.ItemEntityRenderer
+c Pose com.mojang.blaze3d.vertex.PoseStack
+m tick net.minecraft.client.Minecraft tick 0
+m overlay net.minecraft.client.Minecraft getOverlay 0 ?
+f gui net.minecraft.client.Minecraft gui
+m guiOverlay net.minecraft.client.gui.Gui overlay 0 ?
+m guiScreen net.minecraft.client.gui.Gui screen 0 ?
+m server net.minecraft.client.Minecraft getSingleplayerServer 0
+m stop net.minecraft.client.Minecraft stop 0
+m worldFlows net.minecraft.client.Minecraft createWorldOpenFlows 0
+f screen net.minecraft.client.Minecraft screen ?
+f player net.minecraft.client.Minecraft player
+f level net.minecraft.client.Minecraft level
+f options net.minecraft.client.Minecraft options
+f pauseOnLostFocus net.minecraft.client.Options pauseOnLostFocus
+m renderDistance net.minecraft.client.Options renderDistance 0
+m simulationDistance net.minecraft.client.Options simulationDistance 0
+m frameLimit net.minecraft.client.Options framerateLimit 0
+m optionSet net.minecraft.client.OptionInstance set 1 java.lang.Object
+m createWorld net.minecraft.client.gui.screens.worldselection.WorldOpenFlows createFreshLevel 4,5
+m settings net.minecraft.world.level.LevelSettings <init> 7,5
+m difficultySettings net.minecraft.world.level.LevelSettings$DifficultySettings <init> 3 ?
+m gameRules net.minecraft.world.level.GameRules,net.minecraft.world.level.gamerules.GameRules <init> 1 net.minecraft.world.flag.FeatureFlagSet ?
+m emptyRules net.minecraft.world.level.GameRules <init> 0 ?
+m worldOptions net.minecraft.world.level.levelgen.WorldOptions <init> 3
+f creative net.minecraft.world.level.GameType CREATIVE
+f peaceful net.minecraft.world.Difficulty PEACEFUL
+f worldData net.minecraft.world.level.WorldDataConfiguration DEFAULT
+f defaultFlags net.minecraft.world.flag.FeatureFlags DEFAULT_FLAGS
+f worldPreset net.minecraft.core.registries.Registries WORLD_PRESET
+f flat net.minecraft.world.level.levelgen.presets.WorldPresets FLAT
+m registry net.minecraft.core.HolderLookup$Provider lookupOrThrow 1 net.minecraft.resources.ResourceKey
+m holder net.minecraft.core.HolderGetter getOrThrow 1 net.minecraft.resources.ResourceKey
+m holderValue net.minecraft.core.Holder value 0
+m dimensions net.minecraft.world.level.levelgen.presets.WorldPreset createWorldDimensions 0
+m overworld net.minecraft.server.MinecraftServer overworld 0
+m commands net.minecraft.server.MinecraftServer getCommands 0
+m commandSource net.minecraft.server.MinecraftServer createCommandSourceStack 0
+m command net.minecraft.commands.Commands performPrefixedCommand 2
+m levelRegistries net.minecraft.world.level.Level,net.minecraft.world.level.LevelReader registryAccess 0
+m levelFlags net.minecraft.world.level.Level enabledFeatures 0 ?
+m buildTabs net.minecraft.world.item.CreativeModeTabs tryRebuildTabContents 3
+m tabs net.minecraft.world.item.CreativeModeTabs allTabs 0
+m tabStacks net.minecraft.world.item.CreativeModeTab getSearchTabDisplayItems 0
+m stackCopy net.minecraft.world.item.ItemStack copy 0
+m stackItem net.minecraft.world.item.ItemStack getItem 0
+m stackTags net.minecraft.world.item.ItemStack getTags 0 ?
+m stackHolder net.minecraft.world.item.ItemStack typeHolder,getItemHolder 0 ?
+m holderTags net.minecraft.core.Holder tags 0
+m tagId net.minecraft.tags.TagKey location 0
+m stackTag net.minecraft.world.item.ItemStack getTag 0 ?
+m component net.minecraft.core.component.DataComponentGetter,net.minecraft.core.component.DataComponentHolder get 1 net.minecraft.core.component.DataComponentType ?
+f customData net.minecraft.core.component.DataComponents CUSTOM_DATA ?
+f itemModel net.minecraft.core.component.DataComponents ITEM_MODEL ?
+m dataContains net.minecraft.world.item.component.CustomData contains 1 java.lang.String ?
+m tagCopy net.minecraft.world.item.component.CustomData copyTag 0 ?
+m nbtContains net.minecraft.nbt.CompoundTag contains 1 java.lang.String
+m nbtBoolean net.minecraft.nbt.CompoundTag getBoolean 1 java.lang.String
+f items net.minecraft.core.registries.BuiltInRegistries ITEM
+m itemId net.minecraft.core.Registry getKey 1 java.lang.Object
+m extract net.minecraft.client.renderer.entity.ItemEntityRenderer extractRenderState 3 net.minecraft.world.entity.item.ItemEntity ?
+m dropRender net.minecraft.client.renderer.entity.ItemEntityRenderer render,submit 4,6 net.minecraft.client.renderer.entity.state.ItemEntityRenderState,net.minecraft.world.entity.item.ItemEntity
+m dropItem net.minecraft.world.entity.item.ItemEntity getItem 0
+m dropNew net.minecraft.world.entity.item.ItemEntity <init> 5 net.minecraft.world.level.Level
+m keepDrop net.minecraft.world.entity.item.ItemEntity setNeverPickUp 0
+m addEntity net.minecraft.server.level.ServerLevel,net.minecraft.world.level.LevelWriter addFreshEntity 1
+m uuid net.minecraft.world.entity.Entity,net.minecraft.world.level.entity.EntityAccess,net.minecraft.world.level.entity.UniquelyIdentifyable getUUID 0
+m onGround net.minecraft.world.entity.Entity onGround 0
+m setUuid net.minecraft.world.entity.Entity setUUID 1
+m playerX net.minecraft.world.entity.Entity getX 0
+m playerY net.minecraft.world.entity.Entity getY 0
+m playerZ net.minecraft.world.entity.Entity getZ 0
+m setPitch net.minecraft.world.entity.Entity setXRot 1
+m yaw net.minecraft.world.entity.Entity getYRot 0
+f playerTicks net.minecraft.world.entity.Entity tickCount
+m movePose com.mojang.blaze3d.vertex.PoseStack translate 3 float,double
+m rotatePose com.mojang.blaze3d.vertex.PoseStack mulPose,rotate 1 org.joml.Quaternionf,org.joml.Quaternionfc
+m scalePose com.mojang.blaze3d.vertex.PoseStack scale 3 float

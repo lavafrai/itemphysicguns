@@ -12,6 +12,8 @@ This client-side mod acts as a bridge between **ItemPhysic** (Full or Lite) and 
 ### Supported Mods
 For Minecraft 1.20.1 with Forge 47.x.
 
+See the [compatibility workflow](ci/compat/README.md) for automated client tests and release matrices.
+
 This addon provides out-of-the-box support for the following mods, as well as any others whose developers have integrated compatibility using the provider system.
 
 - **Required (at least one):**

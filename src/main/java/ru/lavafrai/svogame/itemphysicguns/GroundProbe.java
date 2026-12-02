@@ -16,6 +16,7 @@ import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL30;
+import ru.lavafrai.svogame.itemphysicguns.platform.ProbeTarget;
 
 /** Measures the isolated drop in two orthographic views, including custom item renderers. */
 public final class GroundProbe {
@@ -98,7 +99,7 @@ public final class GroundProbe {
         modelView.pushPose();
         try {
             target = new TextureTarget(SIZE, SIZE, true, Minecraft.ON_OSX);
-            target.enableStencil();
+            ProbeTarget.enableStencil(target);
             activeTarget = target;
             RenderSystem.disableScissor();
             target.setClearColor(25/255f, 85/255f, 135/255f, 1);

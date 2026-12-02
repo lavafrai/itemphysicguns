@@ -11,6 +11,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import ru.lavafrai.svogame.itemphysicguns.AutoPlacement;
+import ru.lavafrai.svogame.itemphysicguns.CompatibilitySmoke;
 import ru.lavafrai.svogame.itemphysicguns.GroundProbe;
 import ru.lavafrai.svogame.itemphysicguns.ItemPhysicGuns;
 import team.creative.itemphysic.client.ItemPhysicClient;
@@ -46,6 +47,9 @@ abstract class ItemPhysicClientMixin {
     ) {
         if (GroundProbe.applyProbePose(entity, pose)) return;
         var transform = ItemPhysicGuns.getInstance().getTransformationForItemOrNull(entity, entity.getAge());
-        if (transform != null) transform.applyTo(pose);
+        if (transform != null) {
+            transform.applyTo(pose);
+            CompatibilitySmoke.rendered(entity);
+        }
     }
 }

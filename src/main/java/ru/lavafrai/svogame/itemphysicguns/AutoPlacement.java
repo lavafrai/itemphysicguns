@@ -11,11 +11,6 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraftforge.client.event.ModelEvent;
-import net.minecraftforge.common.MinecraftForge;
-import net.minecraftforge.event.TickEvent;
-import net.minecraftforge.event.level.LevelEvent;
-import net.minecraftforge.eventbus.api.IEventBus;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import java.util.WeakHashMap;
@@ -105,18 +100,6 @@ public final class AutoPlacement {
         return base;
     }
 
-    public static void register(IEventBus modBus) {
-        MinecraftForge.EVENT_BUS.addListener(AutoPlacement::afterTick);
-        MinecraftForge.EVENT_BUS.addListener((LevelEvent.Unload event) -> {
-            if (event.getLevel().isClientSide()) clear();
-        });
-        modBus.addListener((ModelEvent.BakingCompleted event) -> clear());
-    }
-
-    private static void afterTick(TickEvent.ClientTickEvent event) {
-        if (event.phase == TickEvent.Phase.END) finishPending();
-    }
-
     // Run outside world rendering, at most once per tick. The studio also flushes before a still export.
     public static void finishPending() {
         var entity = pending;
@@ -147,7 +130,7 @@ public final class AutoPlacement {
         entry.use(measured);
     }
 
-    private static void clear() {
+    public static void clear() {
         measurements.invalidateAll();
         placements.clear();
         pending = null;

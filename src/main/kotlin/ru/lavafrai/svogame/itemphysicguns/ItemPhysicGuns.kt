@@ -1,52 +1,34 @@
-@file:Suppress("DEPRECATION", "removal")
-
 package ru.lavafrai.svogame.itemphysicguns
 
-import com.mojang.logging.LogUtils
-import net.minecraftforge.fml.ModList
-import net.minecraftforge.api.distmarker.Dist
-import net.minecraftforge.fml.loading.FMLEnvironment
 import net.minecraft.world.entity.item.ItemEntity
-import net.minecraftforge.fml.common.Mod
-import net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent
-import thedarkcolour.kotlinforforge.forge.MOD_BUS
+import ru.lavafrai.svogame.itemphysicguns.embededProviders.GunsPlusPlusProvider
+import java.util.function.Predicate
 
-@Mod(ItemPhysicGuns.MODID)
-class ItemPhysicGuns {
+class ItemPhysicGuns private constructor(isLoaded: Predicate<String>) {
     val providers = mutableListOf<ItemTransformationProvider>()
 
     companion object {
         const val MODID = "itemphysicguns"
-        private val LOGGER = LogUtils.getLogger()
         private lateinit var instance: ItemPhysicGuns
 
         @JvmStatic
-        fun getInstance(): ItemPhysicGuns {
-            return instance
+        fun getInstance(): ItemPhysicGuns = instance
+
+        @JvmStatic
+        fun initialize(isLoaded: Predicate<String>) {
+            instance = ItemPhysicGuns(isLoaded)
         }
     }
-
 
     init {
-        if (!ModList.get().isLoaded("itemphysic") && !ModList.get().isLoaded("itemphysiclite")) {
-            throw RuntimeException("Neither 'itemphysic' nor 'itemphysiclite' is installed! One of them is required for ItemPhysicGuns to work.")
+        check(isLoaded.test("itemphysic") || isLoaded.test("itemphysiclite")) {
+            "ItemPhysic Guns requires ItemPhysic or ItemPhysic Lite."
         }
-        initializeMod()
-    }
-
-    fun initializeMod() {
-        instance = this
-        MOD_BUS.addListener(this::commonSetup)
-        if (FMLEnvironment.dist == Dist.CLIENT) AutoPlacement.register(MOD_BUS)
-
-        if (ModList.get().isLoaded("tacz")) ProviderHelper.registerTacz(providers)
-        if (ModList.get().isLoaded("superbwarfare")) ProviderHelper.registerSuperbWarfare(providers)
-        if (ModList.get().isLoaded("pointblank")) ProviderHelper.registerVicsPointBlank(providers)
-        if (ModList.get().isLoaded("scguns")) ProviderHelper.registerScorchedGuns2(providers)
-    }
-
-    private fun commonSetup(@Suppress("UNUSED_PARAMETER") event: FMLCommonSetupEvent) {
-        LOGGER.info("ItemPhysicGuns mod started.")
+        if (isLoaded.test("tacz")) ProviderHelper.registerTacz(providers)
+        if (isLoaded.test("superbwarfare")) ProviderHelper.registerSuperbWarfare(providers)
+        if (isLoaded.test("pointblank")) ProviderHelper.registerVicsPointBlank(providers)
+        if (isLoaded.test("scguns")) ProviderHelper.registerScorchedGuns2(providers)
+        providers.add(GunsPlusPlusProvider())
     }
 
     fun getTransformationForItemOrNull(

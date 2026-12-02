@@ -1,12 +1,12 @@
 package ru.lavafrai.svogame.itemphysicguns.embededProviders
 
+import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.core.registries.Registries
 import net.minecraft.resources.ResourceLocation
 import net.minecraft.tags.TagKey
 import net.minecraft.world.entity.item.ItemEntity
 import net.minecraft.world.item.Item
 import net.minecraft.world.item.ItemStack
-import net.minecraftforge.registries.ForgeRegistries
 import ru.lavafrai.svogame.itemphysicguns.ItemTransform
 import ru.lavafrai.svogame.itemphysicguns.ItemTransformationProvider
 
@@ -27,7 +27,7 @@ class SuperbWarfareProvider : ItemTransformationProvider {
     private val openBatonPose = ItemTransform().translate(0.03f, 0.25f, 0.045f)
 
     private fun poseFor(stack: ItemStack): ItemTransform? {
-        val id = ForgeRegistries.ITEMS.getKey(stack.item)
+        val id = BuiltInRegistries.ITEM.getKey(stack.item)
         if (id == electricBaton && stack.tag?.getBoolean("Open") == true) return openBatonPose
         return poses[id]
     }

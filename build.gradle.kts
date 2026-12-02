@@ -63,6 +63,11 @@ java {
     withSourcesJar()
 }
 
+sourceSets.main {
+    java.srcDir("src/forge/java")
+    kotlin.srcDir("src/forge/kotlin")
+}
+
 val editor by sourceSets.creating
 editor.java.srcDir("src/shared/java")
 val worker by sourceSets.creating {
@@ -201,6 +206,13 @@ tasks.register<Jar>("itemEditorJar") {
 
 tasks.test {
     workingDir = temporaryDir
+}
+
+tasks.register<Copy>("stageCompatibilityJar") {
+    dependsOn("reobfJar")
+    from(tasks.named<Jar>("jar").flatMap { it.archiveFile })
+    into(layout.buildDirectory.dir("compatibility"))
+    rename { "itemphysicguns.jar" }
 }
 
 tasks.withType<ProcessResources> {

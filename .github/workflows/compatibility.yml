@@ -1,0 +1,280 @@
+name: Minecraft compatibility
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Optional target, for example 1.20.1-forge
+        required: false
+        type: string
+      chunk_size:
+        description: Approximate number of profiles per job
+        default: "30"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PROFILE_CACHE_SCHEMA: ipg-profile-v1-ubuntu24
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      builds: ${{ steps.plan.outputs.builds }}
+      tests: ${{ steps.plan.outputs.tests }}
+      profiles: ${{ steps.plan.outputs.profiles }}
+      has_builds: ${{ steps.plan.outputs.has_builds }}
+      has_tests: ${{ steps.plan.outputs.has_tests }}
+      has_profiles: ${{ steps.plan.outputs.has_profiles }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: python -m unittest discover -s ci/compat
+      - id: plan
+        env:
+          CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
+          TARGET: ${{ inputs.target }}
+          CHUNK_SIZE: ${{ inputs.chunk_size || '30' }}
+        run: python ci/compat/compat.py plan --out compat-plan.json --only "$TARGET" --chunk-size "$CHUNK_SIZE"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: compatibility-plan
+          path: compat-plan.json
+          if-no-files-found: error
+          overwrite: true
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: plan
+    if: needs.plan.outputs.has_builds == 'true'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.builds) }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - uses: gradle/actions/setup-gradle@v5
+        if: matrix.gradle_version != ''
+        with:
+          gradle-version: ${{ matrix.gradle_version }}
+      - uses: actions/download-artifact@v7
+        with:
+          name: compatibility-plan
+      - env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir -p build-diagnostics
+          python -u ci/compat/compat.py build --plan compat-plan.json --target "$TARGET" \
+            --out compatibility-addon/itemphysicguns.jar 2>&1 | tee build-diagnostics/build.log
+      - uses: actions/upload-artifact@v6
+        with:
+          name: addon-${{ matrix.target }}
+          path: compatibility-addon/itemphysicguns.jar
+          if-no-files-found: error
+          overwrite: true
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: build-logs-${{ matrix.target }}-attempt-${{ github.run_attempt }}
+          path: build-diagnostics/
+          if-no-files-found: ignore
+
+  prepare:
+    name: Prepare ${{ matrix.target }}
+    needs: plan
+    if: needs.plan.outputs.has_profiles == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix: ${{ fromJSON(needs.plan.outputs.profiles) }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@v5
+        id: profile
+        continue-on-error: true
+        with:
+          path: |
+            ${{ runner.temp }}/ipg-cache/minecraft/${{ matrix.target }}/assets
+            ${{ runner.temp }}/ipg-cache/minecraft/${{ matrix.target }}/libraries
+            ${{ runner.temp }}/ipg-cache/minecraft/${{ matrix.target }}/versions
+            ${{ runner.temp }}/ipg-cache/minecraft/${{ matrix.target }}/installed-*.txt
+          key: ${{ env.PROFILE_CACHE_SCHEMA }}-${{ runner.arch }}-${{ matrix.target }}-${{ matrix.loader_version }}-jdk${{ matrix.java }}-${{ hashFiles('ci/compat/requirements.txt', 'ci/compat/runner.py') }}
+      - uses: actions/setup-python@v6
+        if: steps.profile.outputs.cache-hit != 'true'
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-java@v5
+        if: steps.profile.outputs.cache-hit != 'true'
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - uses: actions/download-artifact@v7
+        if: steps.profile.outputs.cache-hit != 'true'
+        with:
+          name: compatibility-plan
+      - name: Install Minecraft and loader
+        if: steps.profile.outputs.cache-hit != 'true'
+        timeout-minutes: 20
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir -p profile-diagnostics
+          {
+            python -m pip install -r ci/compat/requirements.txt
+            python -u ci/compat/compat.py prepare --plan compat-plan.json --target "$TARGET" \
+              --cache "$RUNNER_TEMP/ipg-cache"
+          } 2>&1 | tee profile-diagnostics/prepare.log
+      - uses: actions/cache/save@v5
+        if: success() && steps.profile.outputs.cache-hit != 'true'
+        continue-on-error: true
+        with:
+          path: |
+            ${{ runner.temp }}/ipg-cache/minecraft/${{ matrix.target }}/assets
+            ${{ runner.temp }}/ipg-cache/minecraft/${{ matrix.target }}/libraries
+            ${{ runner.temp }}/ipg-cache/minecraft/${{ matrix.target }}/versions
+            ${{ runner.temp }}/ipg-cache/minecraft/${{ matrix.target }}/installed-*.txt
+          key: ${{ env.PROFILE_CACHE_SCHEMA }}-${{ runner.arch }}-${{ matrix.target }}-${{ matrix.loader_version }}-jdk${{ matrix.java }}-${{ hashFiles('ci/compat/requirements.txt', 'ci/compat/runner.py') }}
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: profile-logs-${{ matrix.target }}-attempt-${{ github.run_attempt }}
+          path: profile-diagnostics/
+          if-no-files-found: ignore
+
+  smoke:
+    name: Smoke ${{ matrix.target }} shard ${{ matrix.shard }}
+    needs: [plan, build, prepare]
+    if: "!cancelled() && needs.plan.result == 'success' && needs.plan.outputs.has_tests == 'true'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix: ${{ fromJSON(needs.plan.outputs.tests) }}
+    steps:
+      - env:
+          TARGET: ${{ matrix.target }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ matrix.shards }}
+        run: |
+          # Keep startup diagnostics outside the workspace that checkout prepares.
+          mkdir -p "$RUNNER_TEMP/ipg-results"
+          printf 'target=%s\nshard=%s\nshards=%s\nattempt=%s\n' \
+            "$TARGET" "$SHARD" "$SHARDS" "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/ipg-results/job.txt"
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - uses: actions/download-artifact@v7
+        with:
+          name: compatibility-plan
+      - uses: actions/download-artifact@v7
+        with:
+          name: addon-${{ matrix.target }}
+          path: compatibility-addon
+      - uses: actions/cache/restore@v5
+        if: matrix.cache_profile
+        continue-on-error: true
+        with:
+          path: |
+            ${{ runner.temp }}/ipg-cache/minecraft/${{ matrix.target }}/assets
+            ${{ runner.temp }}/ipg-cache/minecraft/${{ matrix.target }}/libraries
+            ${{ runner.temp }}/ipg-cache/minecraft/${{ matrix.target }}/versions
+            ${{ runner.temp }}/ipg-cache/minecraft/${{ matrix.target }}/installed-*.txt
+          key: ${{ env.PROFILE_CACHE_SCHEMA }}-${{ runner.arch }}-${{ matrix.target }}-${{ matrix.loader_version }}-jdk${{ matrix.java }}-${{ hashFiles('ci/compat/requirements.txt', 'ci/compat/runner.py') }}
+      - name: Install runner dependencies
+        timeout-minutes: 20
+        run: |
+          {
+            sudo apt-get -o Acquire::Retries=3 update
+            sudo apt-get -o Acquire::Retries=3 install -y xvfb xauth libgl1-mesa-dri mesa-vulkan-drivers libopenal1
+            python -m pip install -r ci/compat/requirements.txt
+          } 2>&1 | tee "$RUNNER_TEMP/ipg-results/setup.log"
+      - name: Run compatibility profiles
+        timeout-minutes: 300
+        env:
+          TARGET: ${{ matrix.target }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ matrix.shards }}
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          ALSOFT_DRIVERS: "null"
+        run: |
+          xvfb-run -a -s '-screen 0 1024x768x24 +extension GLX' python -u ci/compat/compat.py test \
+            --plan compat-plan.json --target "$TARGET" --shard "$SHARD" --shards "$SHARDS" \
+            --jar compatibility-addon/itemphysicguns.jar --out "$RUNNER_TEMP/ipg-results" \
+            --cache "$RUNNER_TEMP/ipg-cache" --require-complete 2>&1 | tee "$RUNNER_TEMP/ipg-results/runner.log"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: results-${{ matrix.target }}-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ipg-results/
+          if-no-files-found: error
+
+  report:
+    needs: [plan, smoke]
+    if: "!cancelled() && needs.plan.result == 'success'"
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v7
+        with:
+          name: compatibility-plan
+      - uses: actions/download-artifact@v7
+        if: needs.plan.outputs.has_tests == 'true'
+        continue-on-error: true
+        with:
+          pattern: results-*
+          path: compatibility-results
+      - id: generate
+        run: |
+          python ci/compat/compat.py report --plan compat-plan.json --results compatibility-results \
+            --out report/index.html --require-complete
+      - uses: actions/upload-artifact@v6
+        id: report_artifact
+        if: always() && (steps.generate.outcome == 'success' || steps.generate.outcome == 'failure')
+        with:
+          name: compatibility-report-attempt-${{ github.run_attempt }}
+          path: report/
+          if-no-files-found: error
+      - if: always() && steps.report_artifact.outcome == 'success'
+        env:
+          REPORT_URL: ${{ steps.report_artifact.outputs.artifact-url }}
+        run: |
+          printf '\n[Download HTML report](%s) and open index.html. Logs are in the results artifacts.\n' \
+            "$REPORT_URL" >> "$GITHUB_STEP_SUMMARY"
