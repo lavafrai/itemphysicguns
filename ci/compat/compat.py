@@ -10,23 +10,29 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from catalog import CONFIG, discover, make_plan, read_json, write_json
+from catalog import CONFIG, case_shards, discover, make_plan, read_json, write_json
 from report import collect, render
 
 ROOT = CONFIG.parents[2]
 
 
+def runtime_matrix(plan, only):
+    return [{"target": target["id"], "artifact_id": target.get("artifact_id", target["id"]),
+             "java": target["java"], "loader_version": target["build"]["loader_version"],
+             "portable": bool(target["build"].get("portable")),
+             "gradle_version": target["build"].get("gradle_version", "")}
+            for target in plan["targets"] if target["build"] and (not only or target["id"] == only)]
+
+
 def build_matrix(plan, only):
-    return {"include": [{"target": target["id"], "java": target["java"],
-                         "loader_version": target["build"]["loader_version"],
-                         "portable": bool(target["build"].get("portable")),
-                         "gradle_version": target["build"].get("gradle_version", "")}
-                        for target in plan["targets"] if target["build"]
-                        and (not only or target["id"] == only)]}
+    builds = {}
+    for entry in runtime_matrix(plan, only):
+        builds.setdefault(entry["artifact_id"], entry)
+    return {"include": list(builds.values())}
 
 
 def test_matrix(plan, only, chunk_size):
-    entries = build_matrix(plan, only)["include"]
+    entries = runtime_matrix(plan, only)
     counts = Counter(case["target"] for case in plan["cases"])
     sizes = [counts[entry["target"]] for entry in entries]
     chunk_size = max(chunk_size, math.ceil(sum(sizes) / 256))
@@ -35,6 +41,9 @@ def test_matrix(plan, only, chunk_size):
     include = []
     for entry, count in zip(entries, sizes):
         shards = math.ceil(count / chunk_size)
+        if shards and plan.get("physics_checks"):
+            cases = [case for case in plan["cases"] if case["target"] == entry["target"]]
+            shards = len([bucket for bucket in case_shards(cases, shards) if bucket])
         include.extend(entry | {"shard": index, "shards": shards, "cache_profile": shards >= 3}
                        for index in range(shards))
     return {"include": include}
@@ -47,7 +56,8 @@ def build(plan, target_id, destination, gradle=None, libraries=None):
         raise ValueError(f"No build recipe for {target_id}")
     if recipe.get("portable"):
         from portable import build_port
-        build_port(target, destination, libraries=libraries)
+        members = plan.get("artifacts", {}).get(target.get("artifact_id"), ())
+        build_port(target, destination, libraries=libraries, variants=members if len(members) > 1 else ())
         return
     workdir = ROOT / recipe.get("directory", ".")
     if gradle or recipe.get("gradle_version"):
@@ -69,12 +79,22 @@ def build(plan, target_id, destination, gradle=None, libraries=None):
     shutil.copyfile(jars[0], destination)
 
 
+def failed_physics_check(plan, results):
+    def status(case_id):
+        return results.get(case_id, {}).get("status")
+
+    return any(status(check["minimum"]) != "pass" or status(check["latest"]) != "pass"
+               or status(check.get("previous")) == "pass"
+               for families in plan.get("physics_checks", {}).values() for check in families.values())
+
+
 def cli():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     plan = commands.add_parser("plan")
     plan.add_argument("--out", type=Path, required=True)
     plan.add_argument("--only", default="")
+    plan.add_argument("--suite", choices=("smoke", "physics", "full"), default="full")
     plan.add_argument("--chunk-size", type=int, default=30)
     compile_cmd = commands.add_parser("build")
     compile_cmd.add_argument("--plan", type=Path, required=True)
@@ -112,19 +132,17 @@ def cli():
             parser.error("--chunk-size must be positive")
         config = read_json(CONFIG)
         files, issues = discover(config)
-        data = make_plan(config, files, issues)
-        if arguments.only:
-            data["targets"] = [target for target in data["targets"] if target["id"] == arguments.only]
-            if not data["targets"]:
-                parser.error(f"unknown target {arguments.only}")
-            data["test_targets"] = [target for target in data["test_targets"] if target == arguments.only]
-            data["cases"] = [case for case in data["cases"] if case["target"] == arguments.only]
+        try:
+            data = make_plan(config, files, issues, suite=arguments.suite, only=arguments.only)
+        except ValueError as error:
+            parser.error(str(error))
         write_json(arguments.out, data)
         build_jobs = build_matrix(data, arguments.only)
         smoke_jobs = test_matrix(data, arguments.only, arguments.chunk_size)
         shared_profiles = {entry["target"] for entry in smoke_jobs["include"] if entry["cache_profile"]}
-        profile_jobs = {"include": [entry for entry in build_jobs["include"] if entry["target"] in shared_profiles]}
-        print(f"{len(data['targets'])} build targets, {len(data['test_targets'])} compatibility targets, "
+        profile_jobs = {"include": [entry for entry in runtime_matrix(data, arguments.only)
+                                    if entry["target"] in shared_profiles]}
+        print(f"{arguments.suite}: {len(build_jobs['include'])} JARs, {len(data['test_targets'])} client targets, "
               f"{len(files)} published files, {len(data['cases'])} planned tests")
         if output_file := os.environ.get("GITHUB_OUTPUT"):
             with open(output_file, "a", encoding="utf-8") as output:
@@ -154,6 +172,8 @@ def cli():
                      arguments.cache, arguments.java, arguments.timeout, arguments.case)
         if arguments.require_complete and counts["pending"]:
             raise SystemExit(f"{counts['pending']} profiles could not be tested. See the diagnostic artifacts.")
+        if arguments.require_complete and data.get("suite") == "smoke" and counts["fail"]:
+            raise SystemExit(f"{counts['fail']} smoke profiles failed. See the client logs.")
     else:
         results = collect(arguments.results)
         counts = render(data, results, read_json(CONFIG.with_name("visual-verifications.json")), arguments.out)
@@ -164,11 +184,17 @@ def cli():
         if summary_file := os.environ.get("GITHUB_STEP_SUMMARY"):
             with open(summary_file, "a", encoding="utf-8") as summary:
                 issue_count = sum(map(len, data["issues"].values()))
-                summary.write(f"## Compatibility coverage\n\n{coverage}\nCatalog errors: {issue_count}\n")
+                suite = data.get("suite", "full")
+                summary.write(f"## Compatibility coverage ({suite})\n\n{coverage}\nCatalog errors: {issue_count}\n")
         print(coverage, end="")
         print(f"Report: {arguments.out}")
-        if arguments.require_complete and (counts["pending"] or counts["missing"] or data["issues"]):
+        smoke = data.get("suite") == "smoke"
+        if arguments.require_complete and (counts["pending"] or counts["missing"] or (data["issues"] and not smoke)):
             raise SystemExit("Incomplete compatibility run. See the report and the diagnostic artifacts.")
+        if arguments.require_complete and smoke and counts["fail"]:
+            raise SystemExit("Smoke profiles failed. See the report and the client logs.")
+        if arguments.require_complete and failed_physics_check(data, results):
+            raise SystemExit("ItemPhysic compatibility boundaries do not match. See the report and the client logs.")
 
 
 if __name__ == "__main__":

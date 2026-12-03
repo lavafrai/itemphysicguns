@@ -3,6 +3,14 @@ name: Minecraft compatibility
 on:
   workflow_dispatch:
     inputs:
+      suite:
+        description: Smoke tests fixed pairs. Physics checks the ItemPhysic limits. Full also checks weapon releases.
+        type: choice
+        default: smoke
+        options:
+          - smoke
+          - physics
+          - full
       target:
         description: Optional target, for example 1.20.1-forge
         required: false
@@ -45,9 +53,11 @@ jobs:
       - id: plan
         env:
           CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          SUITE: ${{ inputs.suite || 'smoke' }}
           TARGET: ${{ inputs.target }}
           CHUNK_SIZE: ${{ inputs.chunk_size || '30' }}
-        run: python ci/compat/compat.py plan --out compat-plan.json --only "$TARGET" --chunk-size "$CHUNK_SIZE"
+        run: python ci/compat/compat.py plan --out compat-plan.json --suite "$SUITE" --only "$TARGET" --chunk-size "$CHUNK_SIZE"
       - uses: actions/upload-artifact@v6
         with:
           name: compatibility-plan
@@ -82,7 +92,7 @@ jobs:
           overwrite: true
 
   build:
-    name: Build ${{ matrix.target }}
+    name: Build ${{ matrix.artifact_id }}
     needs: [plan, build_inputs]
     if: "!cancelled() && needs.plan.result == 'success' && needs.plan.outputs.has_builds == 'true'"
     runs-on: ubuntu-24.04
@@ -125,14 +135,14 @@ jobs:
             --out compatibility-addon/itemphysicguns.jar "${library_args[@]}" 2>&1 | tee build-diagnostics/build.log
       - uses: actions/upload-artifact@v6
         with:
-          name: addon-${{ matrix.target }}
+          name: addon-${{ matrix.artifact_id }}
           path: compatibility-addon/itemphysicguns.jar
           if-no-files-found: error
           overwrite: true
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: build-logs-${{ matrix.target }}-attempt-${{ github.run_attempt }}
+          name: build-logs-${{ matrix.artifact_id }}-attempt-${{ github.run_attempt }}
           path: build-diagnostics/
           if-no-files-found: ignore
 
@@ -238,7 +248,7 @@ jobs:
           name: compatibility-plan
       - uses: actions/download-artifact@v7
         with:
-          name: addon-${{ matrix.target }}
+          name: addon-${{ matrix.artifact_id }}
           path: compatibility-addon
       - uses: actions/cache/restore@v5
         if: matrix.cache_profile

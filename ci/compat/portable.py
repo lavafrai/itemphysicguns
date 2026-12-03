@@ -334,7 +334,7 @@ side = "BOTH"
 """
 
 
-def build_port(target, destination, *, cache=None, javac=None, libraries=None):
+def build_port(target, destination, *, variants=(), cache=None, javac=None, libraries=None):
     cache = cache or ROOT / "build" / "compat-review" / "mappings"
     javac = javac or shutil.which("javac")
     if not javac:
@@ -342,6 +342,15 @@ def build_port(target, destination, *, cache=None, javac=None, libraries=None):
     jars = compile_libraries(libraries if libraries is not None else cache, allow_download=libraries is None)
     javap = str(Path(javac).with_name("javap.exe" if Path(javac).suffix == ".exe" else "javap"))
     symbols = bindings(target["minecraft"], target["loader"], cache, javap)
+    if variants:
+        loaders = {variant["loader"] for variant in variants}
+        if (loaders != {"fabric", "neoforge"} or len(variants) != 2 or target not in variants
+                or any(variant["minecraft"] != target["minecraft"] or variant["java"] != target["java"]
+                       or not variant["build"].get("portable") for variant in variants)):
+            raise ValueError(f"{target['id']}: a shared JAR requires Fabric and NeoForge on the same Minecraft and Java versions")
+        for variant in variants:
+            if variant != target and bindings(variant["minecraft"], variant["loader"], cache, javap) != symbols:
+                raise ValueError(f"{target['id']}: runtime bindings differ from {variant['id']}")
     mixins = {
         "Full": "team.creative.itemphysic.client.ItemPhysicClient",
         "Lite": "team.creative.itemphysiclite.ItemPhysicLite",
@@ -365,8 +374,9 @@ def build_port(target, destination, *, cache=None, javac=None, libraries=None):
                         os.pathsep.join(map(str, jars)), "-d", str(output),
                         *map(str, sorted((PORT / "src").glob("*.java"))), *map(str, generated)], check=True)
         data = {str(f.relative_to(output).as_posix()): f.read_bytes() for f in output.rglob("*.class")}
-        path, value = metadata(target, project["mod_version"], project["mod_license"])
-        data[path] = value.encode()
+        for variant in variants or (target,):
+            path, value = metadata(variant, project["mod_version"], project["mod_license"])
+            data[path] = value.encode()
         data["META-INF/MANIFEST.MF"] = b"Manifest-Version: 1.0\r\n\r\n"
         data["ipg-game.properties"] = "".join(f"{key}={value}\n" for key, value in sorted(symbols.items())).encode()
         data[MIXIN_CONFIG] = json.dumps({

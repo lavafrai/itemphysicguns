@@ -26,14 +26,14 @@ license = "${mod_license}"
 [[dependencies."${mod_id}"]]
     modId="itemphysiclite"
     mandatory=false
-    versionRange="[1.6.6,)"
+    versionRange="[1.6.1,)"
     ordering="NONE"
     side="BOTH"
 
 [[dependencies."${mod_id}"]]
     modId="itemphysic"
     mandatory=false
-    versionRange="[1.8.9,)"
+    versionRange="[1.6.9,)"
     ordering="NONE"
     side="BOTH"
 

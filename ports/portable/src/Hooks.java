@@ -39,7 +39,7 @@ public final class Hooks {
                 call("rotatePose", pose, new Quaternionf().rotateX((float) (Math.PI / 2)));
             }
             transform.apply(pose);
-            Smoke.rendered(drop, transform);
+            Smoke.rendered(drop, transform, vanilla);
         }
     }
 

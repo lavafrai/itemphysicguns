@@ -1,43 +1,37 @@
 {
-  "minecraft": [
-    "1.20.1", "1.20.2", "1.20.3", "1.20.4", "1.20.5", "1.20.6",
-    "1.21", "1.21.1", "1.21.2", "1.21.3", "1.21.4", "1.21.5", "1.21.6",
-    "1.21.7", "1.21.8", "1.21.9", "1.21.10", "1.21.11",
-    "26.1", "26.1.1", "26.1.2", "26.2", "26.3"
-  ],
-  "first_version": {
-    "forge": "1.20.1",
-    "neoforge": "1.21.1",
-    "fabric": "1.20.1"
+  "minecraft": ["1.20.1", "1.21.1", "1.21.11", "26.3"],
+  "popular_per_mod": 3,
+  "physics_minimums": {
+    "26.3": {"itemphysic": "1.8.18"}
   },
-  "last_version": {
-    "forge": "1.20.1",
-    "neoforge": "26.3",
-    "fabric": "26.3"
+  "loaders": {
+    "forge": {"1.20.1": "47.4.28"},
+    "fabric": {"1.20.1": "0.20.1", "1.21.1": "0.20.1", "1.21.11": "0.20.1", "26.3": "0.20.1"},
+    "neoforge": {"1.21.1": "21.1.268", "1.21.11": "21.11.48", "26.3": "26.3.0.119"}
+  },
+  "shared_artifacts": {
+    "26.3-fabric-neoforge": ["26.3-fabric", "26.3-neoforge"]
   },
   "builds": {
     "1.20.1-forge": {
       "gradle": ["stageCompatibilityJar"],
-      "artifact": "build/compatibility/itemphysicguns.jar",
-      "loader_version": "47.4.28"
+      "artifact": "build/compatibility/itemphysicguns.jar"
     },
     "1.20.1-fabric": {
       "gradle": ["--project-dir", "ports/fabric", "stageCompatibilityJar"],
       "gradle_version": "8.12.1",
-      "artifact": "ports/fabric/build/compatibility/itemphysicguns.jar",
-      "loader_version": "0.20.1"
+      "artifact": "ports/fabric/build/compatibility/itemphysicguns.jar"
     }
   },
-  "portable_loaders": {
-    "fabric": "0.20.1",
-    "neoforge": {
-      "1.21.1": "21.1.268", "1.21.2": "21.2.1-beta", "1.21.3": "21.3.100",
-      "1.21.4": "21.4.161", "1.21.5": "21.5.101", "1.21.6": "21.6.20-beta",
-      "1.21.7": "21.7.25-beta", "1.21.8": "21.8.57", "1.21.9": "21.9.16-beta",
-      "1.21.10": "21.10.64", "1.21.11": "21.11.48",
-      "26.1": "26.1.0.19-beta", "26.1.1": "26.1.1.15-beta",
-      "26.1.2": "26.1.2.130", "26.2": "26.2.0.95", "26.3": "26.3.0.119"
-    }
+  "smoke": {
+    "1.20.1-forge": {"weapon": "mr:4yAbMXbz", "physics": ["mr:W23Z3V3z", "mr:frnHNN8n"]},
+    "1.20.1-fabric": {"weapon": "mr:Ma8Cqg9j", "physics": ["mr:M4yLedCn", "mr:ZoEtecc4"]},
+    "1.21.1-fabric": {"weapon": "mr:PFmhVjJo", "physics": ["mr:IZjK6RTK", "mr:S1Hiel0e"]},
+    "1.21.1-neoforge": {"weapon": "mr:tJiZL0He", "physics": ["mr:rYw9JKpB", "mr:KyZkwHoQ"]},
+    "1.21.11-fabric": {"weapon": "mr:96kcubpx", "physics": ["mr:chhF07mV", "mr:1hUpcULe"]},
+    "1.21.11-neoforge": {"weapon": "mr:IAoIKBq2", "physics": ["mr:XUY3ylV0", "mr:hhZ6dq3B"]},
+    "26.3-fabric": {"weapon": "mr:T1eAD6kI", "physics": ["mr:dPCINVjI", "mr:1olTsx7b"]},
+    "26.3-neoforge": {"weapon": "mr:T1eAD6kI", "physics": ["mr:pS3Gv8zQ", "mr:LQs3Ting"]}
   },
   "mods": {
     "itemphysic": {
@@ -106,6 +100,27 @@
     "curios": {
       "name": "Curios API", "role": "dependency",
       "modrinth": ["curios"], "curseforge": [309927]
+    },
+    "framework": {
+      "name": "Framework", "role": "dependency", "curseforge": [549225]
+    },
+    "simplebedrockmodel": {
+      "name": "SimpleBedrockModel", "role": "dependency", "modrinth": ["simplebedrockmodel"],
+      "pinned_files": [
+        {
+          "version": "2.5.1", "games": ["1.20.1"], "loaders": ["forge"],
+          "url": "https://jitpack.io/com/github/mcmodderanchor/simplebedrockmodel/2.5.1-forge-mc1.20.1/simplebedrockmodel-2.5.1-forge-mc1.20.1.jar",
+          "sha256": "323612d16de1d68a1dadc02b3329bfc0614d015ef70995bce7098adf38a437dc"
+        },
+        {
+          "version": "2.5.1.1", "games": ["1.21.1"], "loaders": ["neoforge"],
+          "url": "https://jitpack.io/com/github/mcmodderanchor/simplebedrockmodel/2.5.1.1-neoforge-mc1.21.1/simplebedrockmodel-2.5.1.1-neoforge-mc1.21.1.jar",
+          "sha256": "9959cafe27a6078984dee7591410d1868bb7675a64994514cf2670a653d6e799"
+        }
+      ]
+    },
+    "patchouli": {
+      "name": "Patchouli", "role": "dependency", "modrinth": ["patchouli"]
     }
   },
   "legacy_pins": {

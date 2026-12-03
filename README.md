@@ -17,8 +17,8 @@ See the [compatibility workflow](ci/compat/README.md) for automated client tests
 This addon provides out-of-the-box support for the following mods, as well as any others whose developers have integrated compatibility using the provider system.
 
 - **Required (at least one):**
-    - **ItemPhysic Full** (Tested with version `1.8.9`)
-    - **ItemPhysic Lite** (Tested with version `1.6.6`)
+    - **ItemPhysic Full** (minimum `1.6.9` on Forge 1.20.1)
+    - **ItemPhysic Lite** (minimum `1.6.1` on Forge 1.20.1)
 
 - **Guns (Optional):**
     - **Timeless and Classics Zero (TaCZ)** (Tested with version `1.1.6`)
@@ -46,8 +46,8 @@ If you want your mod's 3D items to be supported, you can easily add compatibilit
 Аддон обеспечивает встроенную поддержку для следующих модов, а также для любых других, чьи разработчики добавили совместимость через систему провайдеров.
 
 - **Обязательные (хотя бы один):**
-    - **ItemPhysic Full** (Протестировано с версией `1.8.9`)
-    - **ItemPhysic Lite** (Протестировано с версией `1.6.6`)
+    - **ItemPhysic Full** (минимум `1.6.9` на Forge 1.20.1)
+    - **ItemPhysic Lite** (минимум `1.6.1` на Forge 1.20.1)
 
 - **Оружейные (опционально):**
     - **Timeless and Classics Zero (TaCZ)** (Протестировано с `1.1.6`)

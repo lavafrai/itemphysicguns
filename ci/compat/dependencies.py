@@ -58,6 +58,9 @@ def manifests(jar, loader):
             for entry in meta.get("mods", []):
                 supplied = entry.get("version", "")
                 provided[entry["modId"]].add(implementation if supplied == "${file.jarVersion}" else supplied)
+            if meta.get("modLoader") == "kotlinforforge":
+                required.extend(Requirement(owner, "kotlinforforge", (meta.get("loaderVersion", ""),))
+                                for owner in provided)
             for owner, entries in meta.get("dependencies", {}).items():
                 for entry in entries:
                     if (entry.get("type", "required") == "required" and entry.get("mandatory", True)
@@ -86,7 +89,15 @@ def inspect(path, loader):
         return manifests(jar, loader)
 
 
-def numeric_version(version):
+def physics_floors(source):
+    dependencies = tomllib.loads(source).get("dependencies", {})
+    entries = dependencies.get("itemphysicguns", dependencies.get("${mod_id}", []))
+    return {entry["modId"]: match[1] for entry in entries
+            if entry["modId"] in {"itemphysic", "itemphysiclite"}
+            and (match := re.fullmatch(r"\[([^,\]]+),\)", entry.get("versionRange", "")))}
+
+
+def numeric_version(version, *, maven=False):
     match = re.fullmatch(r"(\d+(?:\.\d+)*)(?:-([\w.-]+))?(?:\+[^\s]+)?", version)
     if not match:
         return None
@@ -96,7 +107,11 @@ def numeric_version(version):
         size -= 1
     prerelease = tuple((0, int(part)) if part.isdigit() else (1, part)
                        for part in (match[2] or "").split("."))
-    return numbers[:size], not match[2], prerelease
+    order = 0 if match[2] else 1
+    if maven and re.match(r"(?:forge|neoforge|fabric)(?:[-.]|$)", match[2] or "", re.I):
+        # Maven sorts these platform qualifiers after the plain release.
+        order = 2
+    return numbers[:size], order, prerelease
 
 
 def fabric_term(version, term):
@@ -135,19 +150,19 @@ def range_matches(version, spec, loader):
         return False if False in terms else None if None in terms else True
     if spec[0] not in "[(":
         return True  # A bare Maven version is a recommendation rather than a hard interval.
-    actual = numeric_version(version)
+    actual = numeric_version(version, maven=True)
     intervals = re.findall(r"(\[|\()([^\[\]()]*)(\]|\))", spec)
     if actual is None or not intervals:
         return None
     outcomes = []
     for start, bounds, end in intervals:
         if "," not in bounds:
-            exact = numeric_version(bounds)
+            exact = numeric_version(bounds, maven=True)
             outcomes.append(actual == exact if exact else None)
             continue
         low, high = map(str.strip, bounds.split(",", 1))
-        lower = numeric_version(low) if low else None
-        upper = numeric_version(high) if high else None
+        lower = numeric_version(low, maven=True) if low else None
+        upper = numeric_version(high, maven=True) if high else None
         if (low and not lower) or (high and not upper):
             outcomes.append(None)
             continue

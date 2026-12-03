@@ -10,18 +10,20 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from zipfile import ZipFile
 
-from catalog import CONFIG, curseforge_files, make_plan, read_json, targets, write_json
-from compat import build_matrix
+from catalog import CONFIG, case_shards, curseforge_files, github_files, make_plan, read_json, shortlist, targets, write_json
+from compat import build, build_matrix
 from compat import test_matrix as smoke_jobs
 from dependencies import DependencyError, inspect, range_matches, resolve
 from portable import MAVEN_CENTRAL, MAVEN_MIRROR, compile_libraries, download
 from report import collect, render, status_for
-from runner import addon_content_hash, execute, install_profile, run, starter_weapon_arguments
+from runner import (addon_content_hash, execute, install_profile, physics_probe_addon, run,
+                    starter_weapon_arguments, verify_physics_floor)
 
 
 def release(identifier, mod, channel="release", requires=()):
     return {"id": identifier, "project": mod, "mod": mod, "games": ["1.20.1"],
-            "loaders": ["forge"], "channel": channel, "date": identifier, "requires": requires}
+            "loaders": ["forge"], "channel": channel, "date": identifier, "requires": requires,
+            "version": {"itemphysic": "1.6.9", "itemphysiclite": "1.6.1"}.get(mod, "1.0")}
 
 
 class CompatibilityTest(unittest.TestCase):
@@ -141,10 +143,27 @@ type = "optional"
                 self.assertFalse(range_matches("5", req.ranges[0], loader))
                 self.assertTrue(range_matches("5.1", "(,4.0],[5.1,)", loader))
 
+    def test_maven_platform_suffix_satisfies_the_published_dependency_floor(self):
+        self.assertTrue(range_matches("2.5.1-forge-mc1.20.1", "[2.5.1,)", "forge"))
+        self.assertTrue(range_matches("2.5.1.1-neoforge-mc1.21.1", "[2.5.1.1,)", "neoforge"))
+        self.assertFalse(range_matches("2.5.1-forge-mc1.20.1", ">=2.5.1", "fabric"))
+        self.assertFalse(range_matches("2.5.1-beta", "[2.5.1,)", "forge"))
+
+    def test_kotlin_language_loader_is_a_client_dependency(self):
+        manifest = 'modLoader = "kotlinforforge"\nloaderVersion = "[5.8.0,)"\n[[mods]]\nmodId = "superbwarfare"\n'
+        with tempfile.TemporaryDirectory() as directory:
+            jar = Path(directory) / "weapon.jar"
+            with ZipFile(jar, "w") as archive:
+                archive.writestr("META-INF/neoforge.mods.toml", manifest)
+            _, requirements, _ = inspect(jar, "neoforge")
+        requirement, = requirements
+        self.assertEqual((requirement.owner, requirement.mod, requirement.ranges),
+                         ("superbwarfare", "kotlinforforge", ("[5.8.0,)",)))
+
     def test_public_curseforge_lists_and_downloads_files_without_an_api_key(self):
         release_info = {"fileName": "itemphysic-1.8.9-mc1.20.1.jar", "displayName": "1.8.9",
                         "gameVersions": ["1.20.1", "Forge"], "releaseType": 1,
-                        "dateCreated": "2025-01-01T00:00:00Z"}
+                        "dateCreated": "2025-01-01T00:00:00Z", "totalDownloads": 12000}
         pages = [
             {"data": [release_info | {"id": 100}], "pagination": {"pageSize": 1, "totalCount": 2}},
             {"data": [release_info | {"id": 101}], "pagination": {"pageSize": 1, "totalCount": 2}},
@@ -154,33 +173,85 @@ type = "optional"
         self.assertIn("pageIndex=1", fetch.call_args.args[0])
         self.assertEqual([row["id"] for row in releases], ["cf:100", "cf:101"])
         self.assertEqual(releases[0]["url"], "https://www.curseforge.com/api/v1/mods/258587/files/100/download")
+        self.assertEqual(releases[0]["downloads"], 12000)
 
     def test_every_target_has_a_build_recipe_and_a_pinned_loader(self):
         recipes = list(targets(read_json(CONFIG)))
-        self.assertEqual(len(recipes), 40)
-        self.assertEqual(sum(bool(target["build"].get("portable")) for target in recipes), 38)
+        self.assertEqual({target["id"] for target in recipes}, {
+            "1.20.1-forge", "1.20.1-fabric", "1.21.1-fabric", "1.21.1-neoforge",
+            "1.21.11-fabric", "1.21.11-neoforge", "26.3-fabric", "26.3-neoforge",
+        })
+        self.assertEqual(len(build_matrix({"targets": recipes}, "")["include"]), 7)
         self.assertTrue(all(target["build"]["loader_version"] for target in recipes))
 
-    def test_planner_includes_each_public_release_and_exact_dependency(self):
+    def test_single_target_smoke_uses_the_shared_artifact_and_only_runs_pinned_pairs(self):
+        config = read_json(CONFIG)
+        target = "26.3-neoforge"
+        config["smoke"][target] = {"weapon": "weapon", "physics": ["full", "lite"]}
+        files = [release(identifier, mod) | {"games": ["26.3"], "loaders": ["neoforge"]}
+                 for identifier, mod in (("weapon", "tacz"), ("other", "tacz"),
+                                         ("full", "itemphysic"), ("lite", "itemphysiclite"))]
+        plan = make_plan(config, files, {}, suite="smoke", only=target)
+        self.assertEqual({(case["weapon"], case["physics"]) for case in plan["cases"]},
+                         {("weapon", "full"), ("weapon", "lite")})
+        artifact_id = "26.3-fabric-neoforge"
+        self.assertEqual(smoke_jobs(plan, "", 30)["include"][0]["artifact_id"], artifact_id)
+        self.assertEqual({variant["id"] for variant in plan["artifacts"][artifact_id]},
+                         {"26.3-fabric", "26.3-neoforge"})
+        with patch("portable.build_port") as compile_port:
+            build(plan, target, Path("addon.jar"))
+        self.assertEqual(compile_port.call_args.kwargs["variants"], plan["artifacts"][artifact_id])
+        with self.assertRaisesRegex(ValueError, "smoke releases unavailable: lite"):
+            make_plan(config, files[:-1], {}, suite="smoke", only=target)
+
+    def test_port_releases_include_selected_game_inside_a_wider_range(self):
+        assets = [{"name": "tacz-fabric-1.21-to-1.21.1.jar", "id": 42, "browser_download_url": "https://example.test/a"}]
+        with patch("catalog.get_json", return_value=[
+            {"tag_name": "v1", "published_at": "2026-01-01", "prerelease": False, "assets": assets}
+        ]):
+            port, = github_files("example/tacz", ["1.20.1", "1.21.1", "1.21.11"])
+        self.assertEqual(port["games"], ["1.21.1"])
+
+    def test_shortlist_combines_mirror_counts_and_keeps_latest_stable(self):
+        files = [
+            release("mr:older", "tacz") | {"version": "1.0", "downloads": 20, "filename": "old.jar", "size": 20,
+                                          "date": "2025-01-01"},
+            release("cf:older", "tacz") | {"version": "1.0", "downloads": 90, "filename": "old.jar", "size": 20,
+                                          "date": "2025-02-01"},
+            release("cf:recent", "tacz") | {"version": "2.0", "downloads": 37, "date": "2025-06-01"},
+            release("mr:newest", "tacz") | {"version": "3.0", "date": "2025-10-01"},
+            release("gh:prerelease", "tacz", "beta") | {"version": "4.0", "downloads": 1, "date": "2025-12-01"},
+        ]
+        self.assertEqual(shortlist(files, 2), {
+            "mr:older": {"downloads": 110, "reasons": ["popular"]},
+            "cf:recent": {"downloads": 37, "reasons": ["popular"]},
+            "mr:newest": {"downloads": None, "reasons": ["latest"]},
+        })
+        self.assertEqual(shortlist(files[-1:], 3)["gh:prerelease"]["reasons"], ["latest", "popular"])
+
+    def test_planner_crosses_selected_releases_and_keeps_exact_dependencies(self):
         config = read_json(CONFIG)
         files = [
             release("physics-full", "itemphysic", requires=[("creativecore", "core-old")]),
             release("physics-lite", "itemphysiclite"),
-            release("weapon-new", "tacz"), release("weapon-old", "tacz", "alpha"),
+            release("weapon-new", "tacz") | {"version": "2.0"},
+            release("weapon-old", "tacz", "alpha") | {"version": "1.0", "downloads": 1000},
+            release("weapon-middle", "tacz") | {"version": "1.5", "date": "weapon-middle"},
             release("core-recent", "creativecore"),
             release("core-old", "creativecore") | {"games": ["1.20"]},
         ]
         plan = make_plan(config, files, {})
-        self.assertEqual(len(plan["targets"]), 40)
-        self.assertEqual(len(plan["minecraft"]), 23)
+        self.assertEqual(len(plan["targets"]), 8)
+        self.assertEqual(len(plan["minecraft"]), 4)
         cases = plan["cases"]
         self.assertEqual({key for case in cases for key in case["covers"]},
-                         {"physics-full", "physics-lite", "weapon-new", "weapon-old"})
+                         {"weapon-new", "weapon-old"})
+        self.assertNotIn("weapon-middle", plan["selection"]["1.20.1-forge"])
         self.assertEqual(len(cases), 4)
         for case in cases:
             if case["physics"] == "physics-full":
                 self.assertEqual(case["dependencies"], ["core-old"])
-        self.assertEqual(len(smoke_jobs(plan, "", 1)["include"]), 4)
+        self.assertEqual(len(smoke_jobs(plan, "", 1)["include"]), 2)
         self.assertEqual(smoke_jobs(plan, "26.3-fabric", 1)["include"], [])
 
     def test_compatibility_tests_require_physics_on_exact_game_and_loader(self):
@@ -196,7 +267,7 @@ type = "optional"
         self.assertEqual((case["target"], case["physics"], case["weapon"]),
                          ("1.21.1-fabric", "physics", "weapon"))
         self.assertEqual(smoke_jobs(plan, "1.21.2-fabric", 1)["include"], [])
-        self.assertEqual(len(build_matrix(plan, "")["include"]), 40)
+        self.assertEqual(len(build_matrix(plan, "")["include"]), 7)
 
     def test_report_requires_execution_and_matching_visual_approval(self):
         self.assertEqual(status_for([], [], {}, set(), False, True)[0], "absent")
@@ -220,28 +291,87 @@ type = "optional"
     def test_report_separates_loaders_and_keeps_statuses_in_text_free_squares(self):
         config = read_json(CONFIG)
         files = [
-            release("physics-lite", "itemphysiclite") | {"version": "1.8.9"},
+            release("physics-lite", "itemphysiclite"),
             release("physics-full", "itemphysic") | {"version": "1.8.9", "loaders": ["fabric"]},
-            release("weapon", "tacz") | {"version": "1.1.0"},
+            release("physics-other", "itemphysic") | {
+                "version": "1.8.9", "games": ["1.21.1", "1.21.11"], "loaders": ["fabric", "neoforge"]},
+            release("weapon", "tacz") | {"version": "1.1.0", "downloads": 1234},
+            release("weapon-fabric", "tacz") | {"version": "1.2.1", "loaders": ["fabric"]},
+            release("weapon-new", "tacz") | {"version": "1.3.0", "games": ["1.21.1"], "loaders": ["fabric"]},
+            release("weapon-alpha", "tacz", "alpha") | {
+                "version": "1.2.1", "games": ["1.21.1"], "loaders": ["fabric"]},
+            release("unselected-weapon", "tacz", "alpha") | {"version": "0.9.9"},
             release("unsupported-weapon", "tacz") | {
                 "version": "1.2.0", "games": ["1.20.3"], "loaders": ["fabric"]},
         ]
         plan = make_plan(config, files, {})
-        case, = plan["cases"]
-        results = {case["id"]: {"id": case["id"], "status": "pass"}}
+        results = {case["id"]: {"id": case["id"], "status": "pass"} for case in plan["cases"]
+                   if case["weapon"] != "weapon-new"}
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "index.html"
             render(plan, results, [], path)
             page = path.read_text(encoding="utf-8")
-        mod = page.split('id="itemphysiclite"', 1)[1].split('<details class="mod"', 1)[0]
+        mod = page.split('id="tacz"', 1)[1].split('<details class="mod"', 1)[0]
         forge, fabric = mod.split('data-loader="fabric"', 1)
         self.assertIn('data-loader="forge"', forge)
-        self.assertIn('data-version="1.8.9" data-available="yes"', forge)
-        self.assertIn('data-version="1.8.9" data-available="no"', fabric)
-        self.assertRegex(forge, r'class="square pass"[^>]+aria-label="1.20.1 · Forge · 1.8.9 · Запуск OK"[^>]*></button>')
-        self.assertRegex(fabric, r'class="square absent"[^>]+aria-label="1.20.1 · Fabric · 1.8.9 · Нет релиза"[^>]*></button>')
+        self.assertNotIn('id="itemphysiclite"', page)
+        self.assertIn('<details class="coverage"><summary>Совместимость ItemPhysic</summary>', page)
+        self.assertIn('data-version="1.1.0"', forge)
+        self.assertNotIn('data-version="1.1.0"', fabric)
+        self.assertNotIn('data-version="1.2.1"', forge)
+        self.assertNotIn('data-loader="neoforge"', mod)
+        self.assertNotIn('data-minecraft="1.21.11"', fabric)
+        self.assertRegex(forge, r'class="square pass"[^>]+aria-label="1.20.1 · Forge · 1.1.0 · Запуск OK"[^>]*></button>')
+        self.assertRegex(fabric, r'<td data-status="pending"><button[^>]+aria-label="1.21.1 · Fabric · 1.3.0 · Нет результата"')
+        self.assertRegex(fabric, r'class="square absent"[^>]+aria-label="1.20.1 · Fabric · 1.3.0 · Нет релиза"[^>]*></button>')
+        self.assertIn('<td title="Выпуск вне плана."></td>', fabric)
+        self.assertNotIn('href="#pointblank"', page)
         self.assertNotIn('<option>1.20.3</option>', page)
         self.assertNotIn('data-version="1.2.0"', page)
+        self.assertNotIn('data-version="0.9.9"', page)
+        self.assertIn('Скачиваний 1 234.', page)
+
+    def test_latest_weapon_cases_keep_minimum_and_latest_checks_in_their_shard(self):
+        config = read_json(CONFIG)
+        t = "1.20.1-forge"
+        releases = [
+            release("minimum", "itemphysic") | {"version": "1.8.9"},
+            release("newest", "itemphysic") | {"version": "1.8.17"},
+            release("older", "itemphysic") | {"version": "1.8.8"},
+            release("lite", "itemphysiclite"),
+            release("weapon-new", "tacz") | {"version": "2.0"},
+            release("weapon-old", "tacz") | {"version": "1.0", "downloads": 100},
+        ]
+        with patch("catalog.physics_floors", return_value={"itemphysic": "1.8.9", "itemphysiclite": "1.6.1"}):
+            plan = make_plan(config, releases, {}, only=t)
+            physics_only = make_plan(config, releases, {}, suite="physics", only=t)
+        checks = plan["physics_checks"][t]["itemphysic"]
+        phases = {case["id"]: case for case in plan["cases"]}
+        self.assertEqual(phases[checks["minimum"]]["physics"], "minimum")
+        self.assertEqual(phases[checks["previous"]]["physics_probe"], "itemphysic")
+        self.assertEqual(phases[checks["latest"]]["requires_pass"], [checks["minimum"]])
+        for shard in case_shards(plan["cases"], 2):
+            ids = [case["id"] for case in shard]
+            for case in shard:
+                self.assertTrue(set(case.get("requires_pass", [])) <= set(ids[:ids.index(case["id"])]))
+        self.assertEqual(len(physics_only["cases"]), 4)
+        self.assertTrue(all(not case["covers"] for case in physics_only["cases"]))
+
+    def test_floor_probe_changes_only_the_chosen_physics_dependency(self):
+        source = (CONFIG.parents[2] / "src/main/resources/META-INF/mods.toml").read_bytes()
+        data = io.BytesIO()
+        manifest = "META-INF/mods.toml"
+        with ZipFile(data, "w") as archive:
+            archive.writestr(manifest, source)
+            archive.writestr("class.class", b"unchanged")
+        verify_physics_floor(data.getvalue(), "forge", {"family": "itemphysic", "minimum": "1.6.9"})
+        with self.assertRaisesRegex(ValueError, "в плане 1.8.8"):
+            verify_physics_floor(data.getvalue(), "forge", {"family": "itemphysic", "minimum": "1.8.8"})
+        with ZipFile(io.BytesIO(physics_probe_addon(data.getvalue(), "forge", "itemphysic"))) as archive:
+            self.assertEqual(archive.read("class.class"), b"unchanged")
+            text = archive.read(manifest).decode().replace("\r\n", "\n")
+            self.assertIn('modId="itemphysic"\n    mandatory=false\n    versionRange="[0,)"', text)
+            self.assertIn('versionRange="[1.6.1,)"', text)
 
     def test_client_must_emit_the_exact_marker_and_exit_successfully(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -252,10 +382,22 @@ type = "optional"
                     observed, _ = execute([sys.executable, "-c", script], root, root / "client.log", "expected", 5)
                     self.assertEqual(observed, status)
 
+    def test_forge_error_screen_does_not_wait_for_the_client_timeout(self):
+        messages = ("[ne.mi.cl.lo.ClientModLoader/]: Crash report saved to crash.txt",
+                    "#@!@# Game crashed! Crash report saved to: #@!@# crash.txt")
+        for message in messages:
+            with self.subTest(message=message), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                script = f"import time; print({message!r}, flush=True); time.sleep(60)"
+                status, detail = execute([sys.executable, "-c", script], root, root / "client.log", "case", 10)
+                self.assertEqual(status, "fail")
+                self.assertIn("crash report", detail)
+
     def test_partial_shard_keeps_observations_and_reports_runner_errors(self):
         config = read_json(CONFIG)
-        releases = [release("physics", "itemphysiclite"), release("weapon-a", "tacz"),
-                    release("weapon-b", "tacz")]
+        releases = [release("physics", "itemphysiclite"),
+                    release("weapon-a", "tacz") | {"version": "1.0", "downloads": 10},
+                    release("weapon-b", "tacz") | {"version": "1.1"}]
         plan = make_plan(config, releases, {})
         plan["files"] = [file | {"version": "1.0"} for file in plan["files"]]
         first, second = plan["cases"]
@@ -268,6 +410,7 @@ type = "optional"
             launcher = unittest.mock.Mock()
             with (patch.dict(sys.modules, {"minecraft_launcher_lib": launcher}),
                   patch("runner.prepare_profile", return_value=("forge-test", root)),
+                  patch("runner.verify_physics_floor"),
                   patch("runner.prepare_mods", side_effect=[([], {}), ValueError("download failed")]),
                   patch("runner.execute", return_value=("pass", "client exited")),
                   patch("builtins.print")):
@@ -280,6 +423,37 @@ type = "optional"
             self.assertTrue((output / f"{second['id']}-runner.log").is_file())
             self.assertEqual(render(plan, evidence, [], root / "index.html"),
                              {"pass": 1, "pending": 1, "missing": 0})
+
+    def test_failed_physics_minimum_blocks_latest_and_weapon_profiles(self):
+        config = read_json(CONFIG)
+        releases = [
+            release("lite-min", "itemphysiclite"),
+            release("lite-new", "itemphysiclite") | {"version": "1.6.13"},
+            release("weapon-new", "tacz") | {"version": "2.0", "date": "2026-01-01"},
+            release("weapon-old", "tacz") | {"version": "1.0", "downloads": 20, "date": "2025-01-01"},
+        ]
+        target = "1.20.1-forge"
+        plan = make_plan(config, releases, {}, only=target)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            addon = root / "addon.jar"
+            with ZipFile(addon, "w") as archive:
+                archive.writestr("test.class", b"code")
+            output = root / "results"
+            with (patch.dict(sys.modules, {"minecraft_launcher_lib": unittest.mock.Mock()}),
+                  patch("runner.prepare_profile", return_value=("forge-test", root)),
+                  patch("runner.verify_physics_floor"),
+                  patch("runner.prepare_mods", return_value=([], {})) as prepare,
+                  patch("runner.execute", return_value=("fail", "client crashed")),
+                  patch("builtins.print")):
+                counts = run(plan, target, 0, 1, addon, output, root, sys.executable, 30)
+            self.assertEqual(counts, {"fail": 1, "pending": 2})
+            prepare.assert_called_once()
+            results = collect(output)
+            minimum, latest, weapon = plan["cases"]
+            self.assertEqual(results[minimum["id"]]["status"], "fail")
+            self.assertEqual(results[latest["id"]]["stage"], "physics")
+            self.assertEqual(results[weapon["id"]]["stage"], "physics")
 
     def test_retry_preserves_previous_observation_for_the_same_jar(self):
         case = "0" * 20

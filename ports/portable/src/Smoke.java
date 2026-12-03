@@ -11,6 +11,7 @@ import static ru.lavafrai.svogame.itemphysicguns.portable.GameAccess.*;
 final class Smoke {
     static final String RUN_ID = System.getProperty("itemphysicguns.smoke.id");
     private static final String MOD = System.getProperty("itemphysicguns.smoke.mod");
+    private static final boolean REQUIRE_ITEMPHYSIC = Boolean.getBoolean("itemphysicguns.smoke.physics");
     private static final String LOOT = System.getProperty("itemphysicguns.smoke.loot");
     private static final String RECIPE = System.getProperty("itemphysicguns.smoke.recipe");
     private static final UUID DROP_ID = UUID.randomUUID();
@@ -18,8 +19,9 @@ final class Smoke {
     private static boolean spawned;
     private static int afterRender;
 
-    static void rendered(Object drop, WeaponPose.Placement placement) {
-        if (RUN_ID != null && spawned && afterRender == 0 && placement.namespace().equals(MOD)
+    static void rendered(Object drop, WeaponPose.Placement placement, boolean vanilla) {
+        if (RUN_ID != null && (!vanilla || !REQUIRE_ITEMPHYSIC)
+                && spawned && afterRender == 0 && placement.namespace().equals(MOD)
                 && (LOOT != null || RECIPE != null || DROP_ID.equals(call("uuid", drop)))) {
             afterRender = 1;
         }

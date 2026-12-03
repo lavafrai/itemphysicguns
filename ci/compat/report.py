@@ -1,4 +1,4 @@
-"""Render the published-version matrix without confusing absence with an unrun test."""
+"""Render planned weapon releases and their observed compatibility."""
 
 import re
 from collections import Counter, defaultdict
@@ -23,10 +23,11 @@ STYLES = """
 }
 body { max-width: 72rem; margin: 0 auto; padding: clamp(.85rem, 3vw, 2.4rem); }
 [hidden] { display: none !important; }
-h1 { margin: 0 0 .4rem; font-size: clamp(1.45rem, 3vw, 2rem); }
+h1 { margin: 0; font-size: clamp(1.45rem, 3vw, 2rem); }
 p { color: var(--subtle); }
+.run-summary { margin: .35rem 0 1.15rem; }
 summary { cursor: pointer; font-weight: 650; padding: .65rem 0; }
-nav, .legend { display: flex; flex-wrap: wrap; gap: .45rem .75rem; align-items: center; margin: .9rem 0; }
+nav, .legend { display: flex; flex-wrap: wrap; gap: .45rem .75rem; align-items: center; margin: .75rem 0; }
 a { color: #b4d7ff; }
 nav a { padding: .35rem .65rem; border: 1px solid var(--edge); border-radius: .4rem; text-decoration: none; }
 nav a:hover { background: var(--surface); }
@@ -41,7 +42,6 @@ nav a[aria-current=true], .loader-options button[aria-pressed=true] {
 .swatch { inline-size: .8rem; }
 .square { inline-size: var(--square); cursor: pointer; }
 .square:hover, .square:focus-visible { outline: 2px solid #f3f6fb; outline-offset: 1px; }
-.square.dimmed { opacity: .25; }
 .absent { background: #000; }
 .pending { background: #566578; }
 .fail { background: #fa6873; }
@@ -49,7 +49,7 @@ nav a[aria-current=true], .loader-options button[aria-pressed=true] {
 .verified { background: #47cc85; }
 .mod { border-top: 1px solid var(--edge); scroll-margin-top: 1rem; }
 .mod > summary { font-size: 1.1rem; }
-.loader-options { display: flex; flex-wrap: wrap; gap: .45rem; margin: .65rem 0; }
+.loader-options { display: flex; flex-wrap: wrap; gap: .45rem; margin: .6rem 0; }
 .loader-options button { cursor: pointer; }
 .loader-matrix { box-sizing: border-box; width: fit-content; max-width: 100%; padding: 0 .75rem;
   margin: 0 0 .4rem; border: 1px solid var(--edge); border-radius: .5rem; }
@@ -70,18 +70,14 @@ table { font-variant-numeric: tabular-nums; }
   display: inline-block; writing-mode: vertical-rl; transform: rotate(180deg);
   max-inline-size: 8.5rem; overflow: hidden; text-overflow: ellipsis; font-weight: 500;
 }
-.matrix-controls { display: flex; align-items: center; gap: .65rem; margin: .55rem 0 .75rem; font-size: .82rem; }
-.matrix-controls output { min-width: 7rem; text-align: center; color: var(--subtle); }
-.matrix-controls button, dialog button { cursor: pointer; }
-.matrix-controls button:disabled { cursor: default; opacity: .4; }
-.filters { display: flex; flex-wrap: wrap; gap: .6rem; margin: 0 0 .8rem; }
-.filters label { display: grid; flex: 1 1 9rem; gap: .25rem; color: var(--subtle); font-size: .83rem; }
-.filters input:not([type=checkbox]), .filters select, .matrix-controls button, .loader-options button, dialog button {
+.matrix-filters { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; margin: .15rem 0 .55rem; }
+.matrix-filters select, .loader-options button, dialog button {
   padding: .4rem .55rem; border: 1px solid var(--edge); border-radius: .35rem;
   background: #202e40; color: #eef3f8; font: inherit;
 }
-.filters .checkbox { display: flex; align-items: center; flex: 1 1 100%; }
-.coverage { margin-top: .75rem; }
+.matrix-filters select { font-size: .83rem; }
+.matrix-empty { margin: .65rem 0; font-size: .9rem; }
+.coverage { margin-top: .6rem; border-top: 1px solid var(--edge); }
 .coverage .scroll { overflow-x: auto; }
 .coverage table { border-collapse: collapse; }
 .coverage th, .coverage td { padding: .35rem .55rem; text-align: start; border-bottom: 1px solid var(--edge); }
@@ -92,6 +88,7 @@ dialog {
 dialog::backdrop { background: #080d16b8; }
 dialog h2 { margin: 0; font-size: 1.08rem; }
 dialog p { white-space: pre-wrap; overflow-wrap: anywhere; }
+dialog button { cursor: pointer; }
 @media (max-width: 25rem) {
   :root { --square: 1.12rem; }
   .matrix { border-spacing: .2rem .24rem; }
@@ -99,98 +96,59 @@ dialog p { white-space: pre-wrap; overflow-wrap: anywhere; }
 }
 """
 SCRIPT = """
-const filters = document.getElementById("matrix-filters");
-const mobile = window.matchMedia("(max-width: 40rem)");
-const matrices = Array.from(document.querySelectorAll(".loader-matrix"), (element) => {
-  const table = element.querySelector(".matrix");
-  return {
-    element,
-    table,
-    columns: Array.from(table.tHead.rows[0].cells).slice(1),
-    rows: Array.from(table.tBodies[0].rows, (row) => ({
-      row, cells: Array.from(row.cells).slice(1),
-    })),
-    controls: element.querySelector(".matrix-controls"),
-    empty: element.querySelector(".matrix-empty"),
-    page: 0,
-  };
-});
-
-function showMatrix(matrix, values) {
-  const minecraft = values.get("minecraft");
-  const version = values.get("version").trim().toLowerCase();
-  const status = values.get("status");
-  const pageSize = mobile.matches ? 8 : 18;
-  const visibleRows = matrix.rows.filter(({row}) => !minecraft || row.dataset.minecraft === minecraft);
-  const columns = matrix.columns.flatMap((header, index) => {
-    const available = values.has("all") || header.dataset.available === "yes";
-    const matched = available && header.dataset.version.toLowerCase().includes(version) &&
-      (!status || visibleRows.some(({cells}) => cells[index].firstElementChild.dataset.status === status));
-    return matched ? [index] : [];
-  });
-  const pages = Math.ceil(columns.length / pageSize);
-  matrix.page = Math.max(0, Math.min(matrix.page, pages - 1));
-  const start = matrix.page * pageSize;
-  const displayed = new Set(columns.slice(start, start + pageSize));
-  const empty = !columns.length || !visibleRows.length;
-  matrix.table.hidden = empty;
-  matrix.empty.hidden = !empty;
-  matrix.controls.hidden = empty || pages <= 1;
-  matrix.columns.forEach((header, index) => { header.hidden = !displayed.has(index); });
-  for (const {row, cells} of matrix.rows) {
-    row.hidden = minecraft && row.dataset.minecraft !== minecraft;
-    cells.forEach((cell, index) => {
-      cell.hidden = !displayed.has(index);
-      cell.firstElementChild.classList.toggle("dimmed",
-        Boolean(status && cell.firstElementChild.dataset.status !== status));
-    });
-  }
-  const [previous, label, next] = matrix.controls.children;
-  previous.disabled = matrix.page === 0;
-  next.disabled = matrix.page >= pages - 1;
-  label.value = (start + 1) + "–" + Math.min(start + pageSize, columns.length) + " из " + columns.length;
-}
-
-function updateMatrices(resetPage) {
-  const values = new FormData(filters);
-  const loader = values.get("loader");
-  for (const matrix of matrices) {
-    if (resetPage) matrix.page = 0;
-    matrix.element.hidden = Boolean(loader && matrix.element.dataset.loader !== loader);
-    matrix.choice.hidden = matrix.element.hidden;
-    if (!matrix.element.hidden) {
-      if (loader) selectLoader(matrix);
-      showMatrix(matrix, values);
+function setupFilters(matrix) {
+  const filters = matrix.querySelector(".matrix-filters");
+  if (!filters) return;
+  const table = matrix.querySelector(".matrix");
+  const empty = matrix.querySelector(".matrix-empty");
+  const headers = Array.from(table.tHead.rows[0].cells).slice(1);
+  const rows = Array.from(table.tBodies[0].rows, (row) => ({
+    row, cells: Array.from(row.cells).slice(1),
+  }));
+  function applyFilters() {
+    const minecraft = filters.querySelector("[name=minecraft]")?.value;
+    const status = filters.querySelector("[name=status]")?.value;
+    const visibleColumns = new Set();
+    for (const {row, cells} of rows) {
+      const matchingGame = !minecraft || row.dataset.minecraft === minecraft;
+      let hasMatch = false;
+      cells.forEach((cell, index) => {
+        const scheduled = cell.dataset.status;
+        const match = matchingGame && scheduled && (!status || scheduled === status);
+        if (match) {
+          hasMatch = true;
+          visibleColumns.add(index);
+        }
+        if (cell.firstElementChild) cell.firstElementChild.hidden = Boolean(status && !match);
+      });
+      row.hidden = !hasMatch;
     }
+    headers.forEach((header, index) => { header.hidden = !visibleColumns.has(index); });
+    for (const {cells} of rows) {
+      cells.forEach((cell, index) => { cell.hidden = !visibleColumns.has(index); });
+    }
+    table.hidden = !visibleColumns.size;
+    empty.hidden = Boolean(visibleColumns.size);
   }
+  filters.addEventListener("change", applyFilters);
+  filters.hidden = false;
+  applyFilters();
 }
 
-function selectLoader(matrix) {
-  matrix.element.open = true;
-  for (const choice of matrix.choice.parentElement.children) {
-    choice.setAttribute("aria-pressed", String(choice === matrix.choice));
-  }
-}
-
-for (const matrix of matrices) {
-  const options = matrix.element.closest(".mod").querySelector(".loader-options");
-  matrix.choice = options.querySelector('[data-choice="' + matrix.element.dataset.loader + '"]');
-  matrix.choice.addEventListener("click", () => selectLoader(matrix));
-  options.hidden = false;
-  if (matrix.element.open) selectLoader(matrix);
-  matrix.controls.addEventListener("click", (event) => {
-    const direction = event.target.dataset.direction;
-    if (!direction) return;
-    matrix.page += Number(direction);
-    showMatrix(matrix, new FormData(filters));
+for (const matrix of document.querySelectorAll(".loader-matrix")) setupFilters(matrix);
+for (const options of document.querySelectorAll(".loader-options")) {
+  const mod = options.closest(".mod");
+  options.addEventListener("click", (event) => {
+    const choice = event.target.closest("button");
+    if (!choice) return;
+    mod.querySelector('[data-loader="' + choice.dataset.choice + '"]').open = true;
+    for (const button of options.children) {
+      button.setAttribute("aria-pressed", String(button === choice));
+    }
   });
+  options.hidden = false;
 }
-filters.addEventListener("input", () => updateMatrices(true));
-filters.addEventListener("submit", (event) => event.preventDefault());
-mobile.addEventListener("change", () => updateMatrices(true));
-document.getElementById("filter-options").hidden = false;
 document.documentElement.classList.add("interactive");
-updateMatrices(false);
 
 const links = Array.from(document.querySelectorAll("nav a"));
 const defaultMod = document.querySelector(".mod[open]") || document.querySelector(".mod");
@@ -205,7 +163,7 @@ function openLinkedMod(hash) {
   }
 }
 window.addEventListener("hashchange", () => openLinkedMod(window.location.hash));
-document.querySelector("nav").addEventListener("click", (event) => {
+document.querySelector("nav")?.addEventListener("click", (event) => {
   const link = event.target.closest("a");
   if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
@@ -216,7 +174,7 @@ openLinkedMod(window.location.hash);
 
 const dialog = document.getElementById("square-details");
 document.addEventListener("click", (event) => {
-  const square = event.target.closest(".square");
+  const square = event.target.closest("button.square");
   if (!square) return;
   dialog.querySelector("h2").textContent = square.getAttribute("aria-label");
   dialog.querySelector("p").textContent = square.title;
@@ -263,12 +221,162 @@ def status_for(releases, cases, results, approvals, incomplete, build_registered
     return "pass", f"Хук и запуск проверены, нужна визуальная оценка. Тесты: {executed}" + resolved_detail
 
 
+def physics_table(plan, results, *, expanded):
+    checks = plan.get("physics_checks", {})
+    if not checks:
+        return ""
+    targets = {target["id"]: target for target in plan["targets"]}
+    cases = {case["id"]: case for case in plan["cases"]}
+    versions = {file["id"]: file["version"] for file in plan["files"]}
+
+    def endpoint(case_id, *, previous=False):
+        if case_id is None:
+            return "<td>—</td>"
+        result = results.get(case_id, {})
+        status = result.get("status", "pending")
+        version = escape(versions[cases[case_id]["physics"]])
+        detail = escape(result.get("detail", "Результата пока нет."))
+        label = "Прошёл · минимум завышен" if previous and status == "pass" else LABELS[status]
+        return f'<td title="{detail}">{version} · {label}</td>'
+
+    rows = []
+    for target_id, families in checks.items():
+        target = targets[target_id]
+        for family, check in families.items():
+            name = escape(plan["mods"][family]["name"])
+            declared = escape(check["declared"] or "—")
+            previous_cell = endpoint(check.get("previous"), previous=True)
+            rows.append(f'<tr><th scope="row">{escape(target["minecraft"])} · {LOADERS[target["loader"]]}</th>'
+                        f'<td>{name}</td><td>{declared}</td>{endpoint(check["minimum"])}'
+                        f'{previous_cell}{endpoint(check["latest"])}</tr>')
+    opened = " open" if expanded else ""
+    return (f'<details class="coverage"{opened}><summary>Совместимость ItemPhysic</summary>'
+            '<p>Оружейные релизы проверяются со свежим ItemPhysic после успешной проверки границ. '
+            'Для выпуска ниже заявленного минимума ограничение в пробной копии JAR ослабляется.</p>'
+            '<div class="scroll"><table aria-label="Границы поддержки ItemPhysic"><thead><tr>'
+            '<th>Minecraft и загрузчик</th><th>Мод</th><th>Минимум в JAR</th><th>Проверяемый минимум</th>'
+            f'<th>Выпуск ниже</th><th>Свежий выпуск</th></tr></thead><tbody>{"".join(rows)}</tbody>'
+            '</table></div></details>')
+
+
+def matrix_filters(games, statuses):
+    controls = []
+    if len(games) > 1:
+        options = "".join(f'<option>{escape(game)}</option>' for game in games)
+        controls.append('<select name="minecraft" aria-label="Версия Minecraft">'
+                        f'<option value="">Все версии Minecraft</option>{options}</select>')
+    if len(statuses) > 1:
+        options = "".join(f'<option value="{status}">{label}</option>'
+                          for status, label in LABELS.items() if status in statuses)
+        controls.append('<select name="status" aria-label="Статус проверки">'
+                        f'<option value="">Все статусы</option>{options}</select>')
+    if not controls:
+        return ""
+    return (f'<div class="matrix-filters" hidden>{"".join(controls)}</div>'
+            '<p class="matrix-empty" role="status" hidden>Подходящих проверок нет.</p>')
+
+
+def weapon_matrices(plan, targets, cases_by_release, results, approvals):
+    files_by_mod = defaultdict(list)
+    for file in plan["files"]:
+        files_by_mod[file["mod"]].append(file)
+    ordered_games = {game: index for index, game in enumerate(plan["minecraft"])}
+    targets = sorted(targets, key=lambda target: ordered_games[target["minecraft"]])
+    selection = plan.get("selection", {})
+    sections = []
+    navigation = []
+    for mod, metadata in plan["mods"].items():
+        if metadata["role"] != "weapon":
+            continue
+        loader_rows = defaultdict(list)
+        for target in targets:
+            releases = defaultdict(list)
+            for file in files_by_mod[mod]:
+                if target["minecraft"] in file["games"] and target["loader"] in file["loaders"]:
+                    releases[file["version"]].append(file)
+            scheduled = {}
+            for version, files in releases.items():
+                cases = {case["id"]: case for file in files
+                         for case in cases_by_release.get((target["id"], file["id"]), ())}
+                if cases:
+                    scheduled[version] = list(cases.values())
+            if scheduled:
+                loader_rows[target["loader"]].append((target, releases, scheduled))
+        if not loader_rows:
+            continue
+
+        name = escape(metadata["name"])
+        mod_id = escape(mod)
+        incomplete = bool(plan["issues"].get(mod))
+        navigation.append(f'<a href="#{mod_id}">{name}</a>')
+        matrices = []
+        choices = []
+        for loader, loader_name in LOADERS.items():
+            if loader not in loader_rows:
+                continue
+            loader_open = not matrices
+            choices.append(f'<button type="button" data-choice="{loader}" '
+                           f'aria-pressed="{str(loader_open).lower()}">{loader_name}</button>')
+            planned_rows = loader_rows[loader]
+            versions = sorted({version for _, _, scheduled in planned_rows for version in scheduled},
+                              key=version_sort, reverse=True)
+            columns = "".join(f'<th scope="col" data-version="{escape(version)}">'
+                              f'<span class="version-label" title="{escape(version)}">{escape(version)}</span></th>'
+                              for version in versions)
+            rows = []
+            statuses = set()
+            for target, releases, scheduled in planned_rows:
+                game = target["minecraft"]
+                cells = []
+                selected = selection.get(target["id"], {})
+                for version in versions:
+                    files = releases.get(version, [])
+                    cases = scheduled.get(version, [])
+                    if not cases and (files or incomplete):
+                        detail = "Выпуск вне плана." if files else "Каталог неполный."
+                        cells.append(f'<td title="{detail}"></td>')
+                        continue
+                    status, detail = status_for(files, cases, results, approvals, incomplete, bool(target["build"]))
+                    if cases:
+                        statuses.add(status)
+                    reasons = []
+                    for file in files:
+                        if info := selected.get(file["id"]):
+                            reasons.extend("Популярный выпуск." if reason == "popular" else "Свежий выпуск."
+                                           for reason in info["reasons"])
+                            if info["downloads"] is not None:
+                                reasons.append(f"Скачиваний {info['downloads']:,}.".replace(",", " "))
+                    if reasons:
+                        detail = " ".join(dict.fromkeys(reasons)) + " " + detail
+                    if any(case["physics"] is None for case in cases):
+                        detail = f"Профиль с базовым рендером Minecraft. {detail}"
+                    label = f"{game} · {loader_name} · {version} · {LABELS[status]}"
+                    planned_status = f' data-status="{status}"' if cases else ""
+                    cells.append(f'<td{planned_status}><button type="button" class="square {status}" '
+                                 f'aria-label="{escape(label)}" title="{escape(detail)}"></button></td>')
+                rows.append(f'<tr data-minecraft="{escape(game)}"><th scope="row">{escape(game)}</th>'
+                            f'{"".join(cells)}</tr>')
+            opened = " open" if loader_open else ""
+            filters = matrix_filters([target["minecraft"] for target, _, _ in planned_rows], statuses)
+            matrices.append(
+                f'<details class="loader-matrix" data-loader="{loader}" name="loader-{mod_id}"{opened}>'
+                f'<summary>{loader_name}</summary>{filters}'
+                f'<div class="matrix-scroll"><table class="matrix" aria-label="{name} · {loader_name}">'
+                f'<thead><tr><th scope="col">Minecraft</th>{columns}</tr></thead>'
+                f'<tbody>{"".join(rows)}</tbody></table></div></details>'
+            )
+        opened = "" if sections else " open"
+        sections.append(f'<details class="mod" id="{mod_id}" name="mods"{opened}><summary>{name}</summary>'
+                        f'<div class="loader-options" role="group" aria-label="Загрузчик" hidden>{"".join(choices)}</div>'
+                        f'{"".join(matrices)}</details>')
+    return "".join(sections), "".join(navigation)
+
+
 def render(plan, results, manual, destination):
     approvals = {approval_key(item["case_id"], item) for item in manual}
     builds = {target["id"]: target["build"] for target in plan["targets"]}
     test_ids = set(plan.get("test_targets", builds))
     test_targets = [target for target in plan["targets"] if target["id"] in test_ids]
-    target_pairs = {(target["minecraft"], target["loader"]) for target in test_targets}
     cases_by_release = defaultdict(list)
     target_counts = defaultdict(Counter)
     current_results = {}
@@ -282,99 +390,21 @@ def render(plan, results, manual, destination):
             target_counts[case["target"]]["missing"] += 1
         for release_id in case["covers"]:
             cases_by_release[(case["target"], release_id)].append(case)
-    all_files = defaultdict(list)
-    for file in plan["files"]:
-        if "test_targets" not in plan or any((game, loader) in target_pairs
-                                             for game in file["games"] for loader in file["loaders"]):
-            all_files[file["mod"]].append(file)
-    by_game = defaultdict(list)
-    for target in test_targets:
-        by_game[target["minecraft"]].append(target)
-    games = [game for game in plan["minecraft"] if game in by_game]
-
     counts = Counter(row["status"] for row in current_results.values())
     counts["missing"] = len(plan["cases"]) - len(current_results)
-    version_counts = {mod: len({file["version"] for file in all_files[mod]}) for mod in plan["mods"]}
-    first_mod = min((mod for mod, count in version_counts.items() if count), key=version_counts.get, default=None)
-    sections = []
-    navigation = []
-    for mod, metadata in plan["mods"].items():
-        name = escape(metadata["name"])
-        navigation.append(f'<a href="#{escape(mod)}">{name}</a>')
-        mod_files = all_files[mod]
-        versions = sorted({file["version"] for file in mod_files}, key=version_sort, reverse=True)
-        releases_by_version = defaultdict(list)
-        for file in mod_files:
-            releases_by_version[file["version"]].append(file)
-        issues = plan["issues"].get(mod, [])
-        warnings = "".join(f"<p>{escape(issue)}</p>" for issue in issues)
-        if not versions:
-            sections.append(f'<details class="mod" id="{escape(mod)}" name="mods"><summary>{name}</summary>{warnings}'
-                            '<p>Файлы для заданного диапазона не найдены.</p></details>')
-            continue
-        matrix_rows = defaultdict(list)
-        published = defaultdict(set)
-        for game in games:
-            for target in by_game[game]:
-                cells = []
-                loader = target["loader"]
-                neighbor = plan.get("neighbor_physics", {}).get(target["id"])
-                for version in versions:
-                    releases = [file for file in releases_by_version[version] if target["loader"] in file["loaders"]
-                                and (game in file["games"] or
-                                     (metadata["role"] == "physics" and neighbor in file["games"]))]
-                    if releases or issues:
-                        published[loader].add(version)
-                    run_cases = {case["id"]: case for file in releases
-                                 for case in cases_by_release[(target["id"], file["id"])]}
-                    status, detail = status_for(releases, list(run_cases.values()), current_results, approvals,
-                                                bool(issues), bool(target["build"]))
-                    if neighbor and releases and all(game not in file["games"] for file in releases):
-                        detail = f"Экспериментальный JAR для Minecraft {neighbor}. {detail}"
-                    if any(case["physics"] is None for case in run_cases.values()):
-                        detail = f"Профиль с базовым рендером Minecraft. {detail}"
-                    label = f"{game} · {LOADERS[loader]} · {version} · {LABELS[status]}"
-                    cells.append(f'<td><button type="button" class="square {status}" data-status="{status}" '
-                                 f'aria-label="{escape(label)}" title="{escape(detail)}"></button></td>')
-                matrix_rows[loader].append(f'<tr data-minecraft="{escape(game)}">'
-                                           f'<th scope="row">{escape(game)}</th>{"".join(cells)}</tr>')
-        first_loader = max(matrix_rows, key=lambda loader: len(published[loader]), default=None)
-        matrices = []
-        choices = []
-        for loader in LOADERS:
-            if loader not in matrix_rows:
-                continue
-            rows = matrix_rows[loader]
-            columns = "".join(
-                f'<th scope="col" data-version="{escape(version)}" '
-                f'data-available="{"yes" if version in published[loader] else "no"}">'
-                f'<span class="version-label" title="{escape(version)}">{escape(version)}</span></th>'
-                for version in versions
-            )
-            loader_name = LOADERS[loader]
-            loader_open = " open" if loader == first_loader else ""
-            choices.append(f'<button type="button" data-choice="{loader}" aria-pressed="false">{loader_name}</button>')
-            matrices.append(
-                f'<details class="loader-matrix" data-loader="{loader}" name="loader-{escape(mod)}"{loader_open}>'
-                f'<summary>{loader_name}</summary>'
-                '<div class="matrix-controls" hidden>'
-                '<button type="button" data-direction="-1" aria-label="Предыдущие выпуски">←</button>'
-                '<output aria-live="polite"></output>'
-                '<button type="button" data-direction="1" aria-label="Следующие выпуски">→</button></div>'
-                '<p class="matrix-empty" hidden>Подходящих выпусков нет.</p>'
-                f'<div class="matrix-scroll"><table class="matrix" aria-label="{name} · {loader_name}">'
-                f'<thead><tr><th scope="col">Minecraft</th>{columns}</tr></thead>'
-                f'<tbody>{"".join(rows)}</tbody></table></div></details>'
-            )
-        opened = " open" if mod == first_mod else ""
-        sections.append(f'<details class="mod" id="{escape(mod)}" name="mods"{opened}>'
-                        f'<summary>{name}</summary>{warnings}'
-                        f'<div class="loader-options" role="group" aria-label="Загрузчик" hidden>{"".join(choices)}</div>'
-                        f'{"".join(matrices)}</details>')
-
+    sections, navigation = weapon_matrices(plan, test_targets, cases_by_release, current_results, approvals)
+    weapon_cases = {case["id"] for case in plan["cases"] if case["covers"]}
+    completed = sum(current_results.get(case_id, {}).get("status") in {"pass", "fail"} for case_id in weapon_cases)
     legend = "".join(f'<span><span class="swatch {status}" aria-hidden="true"></span>{label}</span>'
                      for status, label in LABELS.items())
-    registered = sum(bool(target["build"]) for target in plan["targets"])
+    if sections:
+        overview = f"Завершено {completed} из {len(weapon_cases)} оружейных проверок"
+        matrices = (f'<nav aria-label="Моды">{navigation}</nav>{sections}'
+                    f'<div class="legend" aria-label="Легенда">{legend}</div>')
+    else:
+        overview = f"Завершено {counts['pass'] + counts['fail']} из {len(plan['cases'])} проверок"
+        matrices = '<p>Нет запланированных оружейных проверок.</p>' if plan.get("suite") != "physics" else ""
+    registered = len({target.get("artifact_id", target["id"]) for target in plan["targets"] if target["build"]})
     coverage = []
     for target in test_targets:
         tests = target_counts[target["id"]]
@@ -382,10 +412,6 @@ def render(plan, results, manual, destination):
                         f'<td>{escape(target["loader"])}</td><td>{sum(tests.values())}</td>'
                         f'<td>{tests["pass"]}</td><td>{tests["fail"]}</td>'
                         f'<td>{tests["pending"]}</td><td>{tests["missing"]}</td></tr>')
-    game_options = "".join(f'<option>{escape(game)}</option>' for game in games)
-    loader_options = "".join(f'<option value="{loader}">{LOADERS[loader]}</option>'
-                             for loader in dict.fromkeys(target["loader"] for target in test_targets))
-    status_options = "".join(f'<option value="{status}">{label}</option>' for status, label in LABELS.items())
     skipped = [target for target in plan["targets"] if target["id"] not in test_ids]
     excluded = ""
     if skipped:
@@ -397,34 +423,21 @@ def render(plan, results, manual, destination):
     if plan["issues"]:
         items = "".join(f'<li>{escape(mod)} · {escape(issue)}</li>'
                         for mod, issues in plan["issues"].items() for issue in issues)
-        catalog_issues = f'<details open><summary>Ошибки при сборе каталога</summary><ul>{items}</ul></details>'
+        catalog_issues = f'<details><summary>Ошибки при сборе каталога</summary><ul>{items}</ul></details>'
     html = f"""<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>Совместимость ItemPhysic Guns</title><style>{STYLES}</style></head>
 <body><h1>Совместимость ItemPhysic Guns</h1>
-<p>Завершено {counts["pass"] + counts["fail"]} из {len(plan["cases"])} профилей.
-Успешно {counts["pass"]}, ошибок клиента {counts["fail"]}, ошибок раннера {counts["pending"]},
-без результата {counts["missing"]}.</p>
-{catalog_issues}
-<div class="legend" aria-label="Легенда">{legend}</div>
-<p>Строки — версии Minecraft, столбцы — версии мода. Нажмите на квадрат для деталей.</p>
-<nav aria-label="Моды">{"".join(navigation)}</nav>
-<details id="filter-options" hidden><summary>Фильтры</summary>
-<form class="filters" id="matrix-filters" aria-label="Фильтры матриц">
-<label>Minecraft<select name="minecraft"><option value="">Все версии</option>{game_options}</select></label>
-<label>Загрузчик<select name="loader"><option value="">Все загрузчики</option>{loader_options}</select></label>
-<label>Версия мода<input type="search" name="version" placeholder="Например, 1.8"></label>
-<label>Статус<select name="status"><option value="">Все статусы</option>{status_options}</select></label>
-<label class="checkbox"><input type="checkbox" name="all">Все выпуски на каждом загрузчике</label>
-</form></details>
-{"".join(sections)}
-<details class="coverage"><summary>Запуски по версиям Minecraft и загрузчикам</summary>
-<p>Целей сборки аддона {registered}. Целей проверки совместимости {len(test_targets)}.</p>
+<p class="run-summary">{overview}</p>
+{matrices}
+{physics_table(plan, current_results, expanded=not sections)}
+<details class="coverage"><summary>Диагностика прогона</summary>
+<p>JAR аддона {registered}. Целей проверки совместимости {len(test_targets)}.</p>
 <div class="scroll"><table aria-label="Запуски по целям">
 <thead><tr><th>Minecraft</th><th>Загрузчик</th><th>Запланировано</th>
 <th>Прошли</th><th>Ошибки клиента</th><th>Ошибки раннера</th><th>Без результата</th></tr></thead>
-<tbody>{"".join(coverage)}</tbody></table></div></details>
-{excluded}
+<tbody>{"".join(coverage)}</tbody></table></div>
+{catalog_issues}{excluded}</details>
 <dialog id="square-details" aria-labelledby="square-title">
 <h2 id="square-title"></h2><p></p><form method="dialog"><button>Закрыть</button></form>
 </dialog>

@@ -18,8 +18,8 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from zipfile import BadZipFile, ZipFile, is_zipfile
 
-from catalog import CONFIG, HEADERS, read_json, write_json
-from dependencies import dependency_catalog, resolve
+from catalog import CONFIG, HEADERS, case_shards, read_json, write_json
+from dependencies import dependency_catalog, physics_floors, resolve
 
 
 def obtain_jar(url, cache, hashes=None):
@@ -118,13 +118,27 @@ def smoke_environment():
 
 
 def execute(command, cwd, out, case, timeout):
-    with out.open("wb") as log:
+    with out.open("wb") as log, out.open("rb") as diagnostics:
         process = subprocess.Popen(command, cwd=cwd, stdout=log, stderr=subprocess.STDOUT,
                                    env=smoke_environment(), start_new_session=os.name != "nt")
+        # Forge and NeoForge can leave their error screen open after saving the crash report.
+        crash_messages = (b"ClientModLoader/]: Crash report saved to ", b"Game crashed! Crash report saved to:")
+        tail_size = max(map(len, crash_messages)) - 1
+        tail = b""
+        deadline = time.monotonic() + timeout
         try:
-            exit_code = process.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            return "fail", f"Клиент не завершил проверку за {timeout} с."
+            while process.poll() is None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return "fail", f"Клиент не завершил проверку за {timeout} с."
+                try:
+                    process.wait(timeout=min(2, remaining))
+                except subprocess.TimeoutExpired:
+                    chunk = tail + diagnostics.read()
+                    if any(message in chunk for message in crash_messages):
+                        return "fail", "Загрузчик завершил загрузку с ошибкой и сохранил crash report."
+                    tail = chunk[-tail_size:]
+            exit_code = process.returncode
         finally:
             if process.poll() is None:
                 try:
@@ -222,14 +236,50 @@ def prepare_profile(target, cache, java):
     return installed, game_home
 
 
+def physics_probe_addon(data, loader, family):
+    manifest = "META-INF/mods.toml" if loader == "forge" else "META-INF/neoforge.mods.toml"
+    result = io.BytesIO()
+    with ZipFile(io.BytesIO(data)) as original, ZipFile(result, "w") as archive:
+        source = original.read(manifest).decode("utf-8-sig")
+        blocks = re.split(r"(?m)(?=^\[\[)", source)
+        for index, block in enumerate(blocks):
+            if (block.startswith('[[dependencies') and
+                    re.search(rf'^\s*modId\s*=\s*"{re.escape(family)}"', block, re.M)):
+                blocks[index] = re.sub(r'(?m)^(\s*versionRange\s*=\s*)"[^"]+"', r'\1"[0,)"', block)
+        modified = "".join(blocks)
+        if source == modified:
+            raise ValueError(f"No dependency range to relax for {family}")
+        for entry in original.infolist():
+            contents = modified.encode() if entry.filename == manifest else original.read(entry)
+            archive.writestr(entry, contents)
+    return result.getvalue()
+
+
+def verify_physics_floor(data, loader, expected):
+    family = expected["family"]
+    with ZipFile(io.BytesIO(data)) as archive:
+        if loader == "fabric":
+            depends = json.loads(archive.read("fabric.mod.json")).get("depends", {})
+            constraint = depends.get(family)
+            actual = constraint.removeprefix(">=") if isinstance(constraint, str) else constraint
+        else:
+            manifest = "META-INF/mods.toml" if loader == "forge" else "META-INF/neoforge.mods.toml"
+            actual = physics_floors(archive.read(manifest).decode("utf-8-sig")).get(family)
+    if actual != expected["minimum"]:
+        raise ValueError(f"{family}: в JAR указан минимум {actual}, в плане {expected['minimum']}")
+
+
 def run(plan, target_id, shard, shards, addon, output, cache, java, timeout, only_case=None):
     output.mkdir(parents=True, exist_ok=True)
     matches = [case for case in plan["cases"] if case["target"] == target_id]
     if only_case:
-        matches = [case for case in matches if case["id"] == only_case]
-        if not matches:
+        requested = next((case for case in matches if case["id"] == only_case), None)
+        if requested is None:
             raise ValueError(f"Unknown case {only_case} for {target_id}")
-    pending = matches[shard::shards]
+        needed = {only_case, *requested.get("requires_pass", [])}
+        pending = [case for case in matches if case["id"] in needed]
+    else:
+        pending = case_shards(matches, shards)[shard]
     if not pending:
         return Counter()
     target = next(item for item in plan["targets"] if item["id"] == target_id)
@@ -261,9 +311,18 @@ def run(plan, target_id, shard, shards, addon, output, cache, java, timeout, onl
     by_id = {file["id"]: file for file in plan["files"]}
     catalog = dependency_catalog(plan["files"], target, read_json(CONFIG))
     counts = Counter()
+    passed = set()
     for index, case in enumerate(pending, 1):
         case_key = case["id"]
         case_started = time.monotonic()
+        if blocked := set(case.get("requires_pass", [])) - passed:
+            detail = f"Не пройдена базовая проверка ItemPhysic. Профили {', '.join(sorted(blocked))}."
+            write_json(output / f"{case_key}.json", context | {
+                "id": case_key, "status": "pending", "stage": "physics", "duration_seconds": 0, "detail": detail,
+            })
+            counts["pending"] += 1
+            print(f"[{index}/{len(pending)}] {target_id} {case_key} pending: {detail}", flush=True)
+            continue
         with TemporaryDirectory(prefix="ipg-case-") as directory:
             cwd = Path(directory).resolve()
             result = context | {"id": case_key, "status": "pending", "stage": "mods",
@@ -277,7 +336,15 @@ def run(plan, target_id, shard, shards, addon, output, cache, java, timeout, onl
                     config = cwd / "config"
                     config.mkdir()
                     (config / "fml.toml").write_text("earlyWindowControl = false\n", encoding="utf-8")
-                spawn_options, resolved = prepare_mods(case, by_id, target, catalog, addon, addon_bytes,
+                if expected := case.get("expected_physics_floor"):
+                    verify_physics_floor(addon_bytes, target["loader"], expected)
+                case_addon, case_bytes = addon, addon_bytes
+                if family := case.get("physics_probe"):
+                    case_addon = cwd / "probe.jar"
+                    case_bytes = physics_probe_addon(addon_bytes, target["loader"], family)
+                    case_addon.write_bytes(case_bytes)
+                    result["probe_addon_sha256"] = hashlib.sha256(case_bytes).hexdigest()
+                spawn_options, resolved = prepare_mods(case, by_id, target, catalog, case_addon, case_bytes,
                                                        cache / "jars", cwd / "mods")
                 result.update(resolved)
                 options = launcher.utils.generate_test_options()
@@ -289,6 +356,7 @@ def run(plan, target_id, shard, shards, addon, output, cache, java, timeout, onl
                         "-Xmx3G", "-Dgeckolib.disable_examples=true",
                         f"-Ditemphysicguns.smoke.mod={case['namespace']}",
                         f"-Ditemphysicguns.smoke.id={case_key}",
+                        f"-Ditemphysicguns.smoke.physics={str(bool(case['physics'])).lower()}",
                     ] + spawn_options,
                 })
                 command = launcher.command.get_minecraft_command(installed, game_home, options)
@@ -310,6 +378,8 @@ def run(plan, target_id, shard, shards, addon, output, cache, java, timeout, onl
             except OSError as error:
                 print(f"{case_key}: could not copy crash reports: {error}", flush=True)
             status = result["status"]
+            if status == "pass":
+                passed.add(case_key)
             counts[status] += 1
             print(f"[{index}/{len(pending)}] {target_id} {case_key} {status} "
                   f"({result['duration_seconds']:.1f}s): {result['detail']}", flush=True)
