@@ -17,7 +17,7 @@ from dependencies import DependencyError, inspect, range_matches, resolve
 from portable import MAVEN_CENTRAL, MAVEN_MIRROR, compile_libraries, download
 from report import collect, render, status_for
 from runner import (addon_content_hash, execute, install_profile, physics_probe_addon, run,
-                    starter_weapon_arguments, verify_physics_floor)
+                    stage_tacz_gun_pack, starter_weapon_arguments, verify_physics_floor)
 
 
 def release(identifier, mod, channel="release", requires=()):
@@ -504,6 +504,30 @@ type = "optional"
                 hashes.append(addon_content_hash(jar))
             self.assertEqual(hashes[0], hashes[1])
             self.assertNotEqual(hashes[1], hashes[2])
+
+    def test_tacz_port_stages_only_its_bundled_gun_pack(self):
+        prefix = "assets/tacz/custom/tacz_default_gun/"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            jar = root / "tacz.jar"
+            files = {"gunpack.meta.json": b'{"namespace":"tacz"}',
+                     "data/tacz/index/guns/m870.json": b'{"type":"shotgun"}'}
+            with ZipFile(jar, "w") as archive:
+                for path, data in files.items():
+                    archive.writestr(prefix + path, data)
+                archive.writestr("META-INF/neoforge.mods.toml", "unrelated")
+            game = root / "game"
+            self.assertEqual(stage_tacz_gun_pack(jar, game), "tacz_default_gun")
+            pack = game / "tacz/tacz_default_gun"
+            self.assertEqual({path.relative_to(pack).as_posix(): path.read_bytes()
+                              for path in pack.rglob("*") if path.is_file()}, files)
+
+            with ZipFile(jar, "w") as archive:
+                archive.writestr(prefix + "gunpack.meta.json", files["gunpack.meta.json"])
+                archive.writestr(prefix + "../../escape", "unrelated")
+            with self.assertRaisesRegex(ValueError, "Invalid path"):
+                stage_tacz_gun_pack(jar, root / "invalid")
+            self.assertFalse((root / "invalid/escape").exists())
 
     def test_published_guns_plus_plus_weapon_can_come_from_a_recipe_or_loot_table(self):
         with tempfile.TemporaryDirectory() as directory:

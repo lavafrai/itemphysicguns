@@ -60,7 +60,8 @@ def prepare_mods(case, by_id, target, catalog, addon, addon_bytes, cache, destin
     def fetch(release):
         return obtain_jar(release["url"], cache, {"sha1": release.get("sha1"), "sha256": release.get("sha256")})
 
-    weapon = fetch(by_id[case["weapon"]])
+    weapon_release = by_id[case["weapon"]]
+    weapon = fetch(weapon_release)
     primary = [weapon, fetch(by_id[case["physics"]])] if case["physics"] else [weapon]
     libraries = {by_id[identifier]["mod"]: fetch(by_id[identifier]) for identifier in case["dependencies"]}
     runtime = [obtain_jar(url, cache) for url in dict.fromkeys(case["runtime"])]
@@ -73,6 +74,10 @@ def prepare_mods(case, by_id, target, catalog, addon, addon_bytes, cache, destin
     for index, jar in enumerate(dict.fromkeys([*primary, *libraries.values(), *runtime])):
         shutil.copyfile(jar, destination / f"dependency-{index}.jar")
     resolved = {}
+    if target["loader"] == "neoforge" and weapon_release.get("source") == "fxderico/tacz-port":
+        if pack := stage_tacz_gun_pack(weapon, destination.parent):
+            resolved["tacz_gun_pack"] = pack
+            print(f"{case['id']}: installed bundled TaCZ gun pack {pack}", flush=True)
     if changes:
         for project, release in changes.items():
             with libraries[project].open("rb") as jar:
@@ -85,6 +90,28 @@ def prepare_mods(case, by_id, target, catalog, addon, addon_bytes, cache, destin
         print(f"{case['id']}: dependencies from JAR manifests: "
               + ", ".join(f"{project} {release['version']}" for project, release in changes.items()), flush=True)
     return (starter_weapon_arguments(weapon) if case.get("loot") else []), resolved
+
+
+def stage_tacz_gun_pack(weapon_jar, game_directory):
+    """Provide the bundled pack when the NeoForge port does not export it."""
+    pack = "tacz_default_gun"
+    prefix = f"assets/tacz/custom/{pack}/"
+    with ZipFile(weapon_jar) as jar:
+        if prefix + "gunpack.meta.json" not in jar.namelist():
+            return None
+        directory = game_directory / "tacz" / pack
+        for entry in jar.infolist():
+            if entry.is_dir() or not entry.filename.startswith(prefix):
+                continue
+            parts = entry.filename.removeprefix(prefix).split("/")
+            if any(not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]*", part) or part.endswith(".")
+                   for part in parts):
+                raise ValueError(f"Invalid path in the bundled TaCZ gun pack: {entry.filename}")
+            path = directory.joinpath(*parts)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with jar.open(entry) as source, path.open("xb") as target:
+                shutil.copyfileobj(source, target)
+    return pack
 
 
 def starter_weapon_arguments(weapon_jar):
